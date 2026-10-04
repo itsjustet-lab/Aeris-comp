@@ -1,0 +1,9 @@
+{
+  "name": "Omni Persona Companion",
+  "description": "An interactive live voice companion app with dedicated Kindroid AI API integration and natural voice calls.",
+  "requestFramePermissions": [
+    "camera",
+    "microphone"
+  ],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
