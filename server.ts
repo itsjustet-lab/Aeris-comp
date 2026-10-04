@@ -1134,6 +1134,14 @@ Format the output as JSON with two string keys:
       let reconnectTimeout: any = null;
       let consecutiveFailures = 0;
       let isClientClosing = false;
+      let responseTimer: ReturnType<typeof setTimeout> | null = null;
+      const clearResponseTimer = () => { if (responseTimer) clearTimeout(responseTimer); responseTimer = null; };
+      const expectResponse = () => {
+        clearResponseTimer();
+        responseTimer = setTimeout(() => {
+          safeSend(clientWs, { type: 'error', message: 'Gemini accepted the call but returned no response. Check model access, quota, and the server Live API logs.' });
+        }, Number(process.env.LIVE_RESPONSE_TIMEOUT_MS || 20000));
+      };
 
       const triggerReconnect = () => {
         if (isClientClosing || clientWs.readyState !== WebSocket.OPEN) return;
@@ -1277,6 +1285,7 @@ ${memoryContext && memoryContext !== 'None' ? `\nWhat you know and remember abou
                 return;
               }
 
+              if (message.serverContent?.modelTurn || message.serverContent?.outputTranscription || message.serverContent?.turnComplete) clearResponseTimer();
               const parts = message.serverContent?.modelTurn?.parts || [];
 
               // 1. Immediately stream native Live audio chunks to client with zero latency (strictly single-stream)
@@ -1408,10 +1417,11 @@ ${memoryContext && memoryContext !== 'None' ? `\nWhat you know and remember abou
           }
 
           if (parsed.type === 'turnComplete' || parsed.turnComplete) {
+            expectResponse();
             const notifyTurnComplete = (sess: any) => {
               try {
                 if (sess && typeof sess.sendRealtimeInput === 'function') {
-                  sess.sendRealtimeInput({ endOfTurn: true });
+                  sess.sendRealtimeInput({ audioStreamEnd: true });
                 }
               } catch (e) {
                 console.warn("Error forwarding turnComplete to Live session:", e);
@@ -1447,6 +1457,7 @@ ${memoryContext && memoryContext !== 'None' ? `\nWhat you know and remember abou
                 }
               } catch (err: any) {
                 console.warn("Audio realtime send error:", err);
+                safeSend(clientWs, { type: "error", message: "Audio forwarding failed: " + (err?.message || "Live session is unavailable") });
               }
             };
 
@@ -1461,6 +1472,7 @@ ${memoryContext && memoryContext !== 'None' ? `\nWhat you know and remember abou
 
           const textToSend = parsed.userText || parsed.text;
           if (textToSend) {
+            expectResponse();
             rollingHistory.push({ role: 'user', text: textToSend });
             if (rollingHistory.length > 20) rollingHistory.shift();
 
@@ -1507,6 +1519,8 @@ ${memoryContext && memoryContext !== 'None' ? `\nWhat you know and remember abou
                   safeSend(clientWs, { type: 'transcript', role: 'model', text: reply, isChunk: false });
                   safeSend(clientWs, { turnComplete: true });
                 }
+              } else {
+                safeSend(clientWs, { type: "error", message: "No model response was returned. Check Gemini model access and quota in AI Studio." });
               }
             };
 
@@ -1540,13 +1554,14 @@ ${memoryContext && memoryContext !== 'None' ? `\nWhat you know and remember abou
             handleTextRoute();
           }
         } catch (e: any) {
-          // Ignore parse errors
+          safeSend(clientWs, { type: "error", message: "Call message failed: " + (e?.message || "Invalid message") });
         }
       });
 
       clientWs.on("close", () => {
         console.log("Client disconnected from /live WebSocket server");
         isClientClosing = true;
+        clearResponseTimer();
         if (reconnectTimeout) {
           clearTimeout(reconnectTimeout);
           reconnectTimeout = null;

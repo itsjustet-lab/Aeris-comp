@@ -173,6 +173,7 @@ export function useLiveVoice(
 
     setIsConnecting(true);
     setError(null);
+    hasSentInitialGreetingRef.current = false;
 
     // Synchronously create and unlock AudioContext BEFORE any promise or await
     const AudioCtxClass = window.AudioContext || (window as any).webkitAudioContext;
@@ -325,7 +326,7 @@ export function useLiveVoice(
               }
             }
 
-            if (!isEchoCooldown && (hasSpokenInTurn || isTalkingNow || silenceCount <= 25)) {
+            if (!isEchoCooldown) {
               const downsampled = audioCtx.sampleRate === 16000 ? rawPcm : resampleFloat32(rawPcm, audioCtx.sampleRate, 16000);
               const combined = new Float32Array(pcmBuffer.length + downsampled.length);
               combined.set(pcmBuffer);
@@ -356,6 +357,8 @@ export function useLiveVoice(
           silenceGain.connect(audioCtx.destination);
         } catch (err) {
           console.warn("Error setting up audio processor:", err);
+          setError("Microphone audio could not start. End the call and try again.");
+          disconnect();
         }
       };
 
@@ -423,6 +426,10 @@ export function useLiveVoice(
 
         if (msg.type === 'ready') {
           upstreamReady = true;
+          if (!hasSentInitialGreetingRef.current) {
+            hasSentInitialGreetingRef.current = true;
+            ws.send(JSON.stringify({ userText: 'The voice call has started. Greet me briefly in your configured persona, then listen.' }));
+          }
           setIsConnected(true);
           setIsConnecting(false);
           if (pendingMic) {const stream = pendingMic; pendingMic = null; wireMicStream(stream);}
