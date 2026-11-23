@@ -1,0 +1,12 @@
+<!DOCTYPE html>
+<html><body>
+<script>
+const request = indexedDB.open('CompanionDB');
+request.onsuccess = (e) => {
+  const db = e.target.result;
+  const tx = db.transaction('media', 'readonly');
+  const store = tx.objectStore('media');
+  store.getAllKeys().onsuccess = (e) => console.log('Keys:', e.target.result);
+};
+</script>
+</body></html>

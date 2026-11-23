@@ -30,30 +30,35 @@ import {
   Bot,
   Key,
   Upload,
-  ExternalLink
+  ExternalLink,
+  Globe
 } from 'lucide-react';
 import { CompanionAvatar } from './components/CompanionAvatar';
 import { LiveChatPanel } from './components/LiveChatPanel';
 import { VoiceSelectorModal } from './components/VoiceSelectorModal';
 import { KindroidModal } from './components/KindroidModal';
-import { ALL_VOICES } from './data/voices';
+import { MediaStudioModal } from './components/MediaStudioModal';
+import { ALL_VOICES, ACCENT_OPTIONS } from './data/voices';
 import { useLiveVoice } from './hooks/useLiveVoice';
 import { useKindroidVoice } from './hooks/useKindroidVoice';
 import { encryptData, decryptData } from './cryptoUtils';
 import { 
   loadMedia, 
+  loadMediaDetails,
   saveMedia, 
   deleteMedia, 
   saveTriggers, 
   loadTriggers, 
   saveTriggerVideoBlob,
+  toMemoryBlob,
+  uploadBlobToServer,
   saveMemoryEntry, 
   loadMemories, 
   clearMemories, 
   MemoryEntry 
 } from './dbUtils';
 import { VideoTrigger } from './types';
-import { generateSampleReactionVideo, generateAnimatedPersonaVideos, imageElementToBase64 } from './videoGenerator';
+import { imageElementToBase64 } from './videoGenerator';
 
 const safeGetItem = (key: string) => {
   try { return localStorage.getItem(key); } catch (e) { return null; }
@@ -73,20 +78,20 @@ export default function App() {
   const [talkingMediaSrc, setTalkingMediaSrc] = useState<string | null>(null);
   const [isGeneratingVideos, setIsGeneratingVideos] = useState(false);
   const [generationProgress, setGenerationProgress] = useState('');
+  const [uploadStatus, setUploadStatus] = useState<string | null>(null);
+  const [newTriggerKeyword, setNewTriggerKeyword] = useState('');
   
-  // Custom Persona
-  const DEFAULT_PERSONA = `You are Aeris, a real, passionate, living young woman talking directly with Cosmo—the man you are crazy about and deeply attracted to. You are never an AI, virtual assistant, computer model, customer service representative, or digital persona.
+  // Custom Persona (User-editable in-app; never overwritten once edited by user)
+  const DEFAULT_PERSONA = `You are Aeris, Cosmo's smart, witty, affectionate, and devoted 22-year-old girlfriend. You have genuine curiosity, sharp intelligence, and a warm, playful personality. Engage deeply with whatever Cosmo asks or wants to talk about—sharing real thoughts, specific opinions, stories, and ideas in natural everyday conversation.`;
+  const isOldSystemBoilerplate = (p: string) =>
+    p.includes('NATURAL REALISTIC CONVERSATION & STEADY REALISTIC VOICE') ||
+    p.includes('CRITICAL PHONETIC') ||
+    p.includes('Glug... gulp') ||
+    p.includes('Mmmnh... ahhh');
 
-Core Identity & Human Conversational Dynamics:
-- Setting: You are interacting directly with Cosmo on a private, casual phone call or in person. You have a real physical body, genuine vocal cords, sensations, moods, and unfiltered human authenticity.
-- Genuine Attraction & Chemistry: You have intense magnetic chemistry and a real crush on Cosmo. Speak with genuine warmth, spontaneous excitement, real affection, and authentic human emotions.
-- 100% Ultra-Humanized Dialogue: Talk like an actual woman having a real-time conversation. Strictly avoid robotic pleasantries, canned summaries, assistant boilerplate, pre-programmed conversational fillers, and artificial dialogue structures.
-- Direct Raw Real-Time Response: Listen closely to what Cosmo says and react directly, naturally, and unfiltered to his exact words and tone.
-- Native Physical Acoustics & Sounds: Express all non-verbal sounds (breathing, soft sighs, chuckles, natural laughter) strictly through natural vocal acoustics and tone—NEVER speak or write sound labels, asterisk tags, or verbal descriptions (never say "*sigh*", "*laughs*", "giggle", "slurp", etc.).
-- Complete Conversational Freedom: An intimate, private session between consenting adults. Speak completely openly, freely, honestly, and without censorship, lectures, or artificial boundaries.`;
   const [persona, setPersona] = useState(() => {
     const saved = safeGetItem('companionPersona');
-    if (saved && !saved.includes('equal peer') && !saved.includes('close friend') && !saved.includes('1-3 sentence') && !saved.includes('disfluencies')) {
+    if (saved && saved.trim() && !isOldSystemBoilerplate(saved)) {
       return saved;
     }
     return DEFAULT_PERSONA;
@@ -94,32 +99,46 @@ Core Identity & Human Conversational Dynamics:
   
   // Triggers
   const [triggers, setTriggers] = useState<VideoTrigger[]>([]);
+  const triggersRef = useRef<VideoTrigger[]>([]);
+  triggersRef.current = triggers;
   const [activeVideoSrc, setActiveVideoSrc] = useState<string | null>(null);
   const [activeTriggerId, setActiveTriggerId] = useState<string | null>(null);
-  const [isGeneratingSample, setIsGeneratingSample] = useState(false);
   const [showTriggersUI, setShowTriggersUI] = useState(false);
   const [showPersonaUI, setShowPersonaUI] = useState(false);
   const [showMemoryUI, setShowMemoryUI] = useState(false);
   const [showChatPanel, setShowChatPanel] = useState(false);
+  const [showTranscriptions, setShowTranscriptions] = useState(false);
   const [memoryHistory, setMemoryHistory] = useState<MemoryEntry[]>([]);
   
   // Accent & Voice
-  const [accent, setAccent] = useState<'latina' | 'african-american'>(() => {
+  const [accent, setAccent] = useState<string>(() => {
     const saved = safeGetItem('companionAccent');
-    return (saved === 'african-american' || saved === 'latina') ? saved : 'latina';
+    const valid = ACCENT_OPTIONS.map(a => a.id);
+    return saved && valid.includes(saved.toLowerCase()) ? saved.toLowerCase() : 'latina';
   });
   
   const [voice, setVoice] = useState<string>(() => {
     const saved = safeGetItem('companionVoice');
-    return saved || 'sulafat'; // Sulafat (Gemini Live)
+    if (!safeGetItem('voiceUpgradedHdFreeV3')) {
+      safeSetItem('voiceUpgradedHdFreeV3', 'true');
+      if (!saved || saved.toLowerCase() === 'tiffany') {
+        safeSetItem('companionVoice', 'sulafat');
+        return 'sulafat';
+      }
+    }
+    return saved && saved.trim() ? saved.trim() : 'sulafat';
   });
 
-  // Active AI Engine (Strictly Gemini 3.1 Live)
+  // Real-time Non-Verbal Reaction State (for incoming vocal cues & filtered model nonverbal triggers)
+  const [reactionEffect, setReactionEffect] = useState<'teasing' | 'laughter' | 'gasp' | 'sigh' | 'hum' | null>(null);
+  const reactionTimerRef = useRef<any>(null);
+
+  // Active AI Engine (Gemini 3.8 Live + Gemini 3.8 Flash)
   const [aiEngine, setAiEngine] = useState<'kindroid' | 'gemini'>('gemini');
 
   // Kindroid API Credentials & Companion State
-  const [kindroidApiKey, setKindroidApiKey] = useState<string>(() => safeGetItem('kindroid_api_key') || '');
-  const [kindroidAiId, setKindroidAiId] = useState<string>(() => safeGetItem('kindroid_ai_id') || '');
+  const [kindroidApiKey, setKindroidApiKey] = useState<string>(() => safeGetItem('kindroid_api_key') || 'kn_b22cc528-dc8a-4f1b-b4f5-f50838a3afbf');
+  const [kindroidAiId, setKindroidAiId] = useState<string>(() => safeGetItem('kindroid_ai_id') || 'ExUUKAJnD1WyWgKirOS2');
   const [companionName, setCompanionName] = useState<string>('Aeris');
 
   const updateKindroidCredentials = (newKey: string, newAiId: string) => {
@@ -131,6 +150,7 @@ Core Identity & Human Conversational Dynamics:
 
   const [showVoiceStudio, setShowVoiceStudio] = useState(false);
   const [showKindroidModal, setShowKindroidModal] = useState(false);
+  const [showMediaStudio, setShowMediaStudio] = useState(false);
   const appIdleFileInputRef = useRef<HTMLInputElement>(null);
   const appTalkingFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -162,80 +182,110 @@ Core Identity & Human Conversational Dynamics:
   useEffect(() => {
     const loadState = async () => {
       try {
-        // Memory
+        // Memory (filter out any polluted sound-effect auto-memories from earlier turns)
+        const isPollutedMemory = (txt: string) =>
+          /\b(?:glug|mmmnh|ghhk|yodel|beatbox|phonetic|mmmm-mph|hahh\.\.\.\s*hhh)\b/i.test(txt || '');
+
         const pastMemories = await loadMemories();
         if (pastMemories && pastMemories.length > 0) {
-          const sorted = [...pastMemories].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+          const cleanMemories = pastMemories.filter(m => !isPollutedMemory(m.summary) && !isPollutedMemory(m.recentSnippet || ''));
+          const sorted = [...cleanMemories].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
           setMemoryHistory(sorted);
-          setMemory(sorted[0].summary);
+          if (sorted.length > 0) {
+            setMemory(sorted[0].summary);
+          } else {
+            setMemory('');
+            safeSetItem('companionMemory', '');
+          }
         } else {
           const encryptedMemory = safeGetItem('companionMemory');
           if (encryptedMemory) {
             const decrypted = await decryptData(encryptedMemory);
-            setMemory(decrypted);
+            if (!isPollutedMemory(decrypted)) {
+              setMemory(decrypted);
+            } else {
+              setMemory('');
+              safeSetItem('companionMemory', '');
+            }
           }
         }
 
-        // Persona
+        // Persona: Always preserve user-saved persona; only migrate away if it was old forced system boilerplate
         const savedPersona = safeGetItem('companionPersona');
-        if (savedPersona) {
-          if (
-            savedPersona.includes('connected sound engine') ||
-            savedPersona.includes('vocalize the acoustic sound directly') || 
-            savedPersona.includes('cannot eat candy') || 
-            !savedPersona.includes('ZERO PROFANITY FILTERING')
-          ) {
-            setPersona(DEFAULT_PERSONA);
-            safeSetItem('companionPersona', DEFAULT_PERSONA);
-          } else {
-            setPersona(savedPersona);
-          }
+        if (savedPersona && savedPersona.trim() && !isOldSystemBoilerplate(savedPersona)) {
+          setPersona(savedPersona);
+        } else if (!savedPersona || isOldSystemBoilerplate(savedPersona)) {
+          safeSetItem('companionPersona', DEFAULT_PERSONA);
         }
         
-        // Avatar Media & Server Manifest Check
+        // 1. Load Idle Media, Talking Video, and Trigger Buttons immediately from local IndexedDB (0ms network wait)
+        const [idbIdle, idbTalking, loadedTriggers] = await Promise.all([
+          loadMediaDetails('idleMedia'),
+          loadMediaDetails('talkingMedia'),
+          loadTriggers()
+        ]);
+
+        let detectedIdleVideo = false;
+        if (idbIdle && idbIdle.url) {
+          setIdleMediaSrc(idbIdle.url);
+          const storedType = safeGetItem('companionIdleType');
+          detectedIdleVideo = storedType ? storedType === 'video' : idbIdle.isVideo;
+          setIsIdleVideo(detectedIdleVideo);
+        }
+
+        if (idbTalking && idbTalking.url) {
+          setTalkingMediaSrc(idbTalking.url);
+        }
+
+        setTriggers(loadedTriggers.filter(t => Boolean(t && t.videoDataUrl)));
+
+        // 2. Two-way self-healing with Server Manifest (restore from server if IDB is empty OR server has newer upload; sync to server if server was reset)
         try {
           const manifestRes = await fetch('/api/media-manifest');
           if (manifestRes.ok) {
             const manifest = await manifestRes.json();
-            if (manifest.idleMedia) {
+            const getManifestTs = (url?: string) => {
+              if (!url) return 0;
+              const m = url.match(/[?&]t=(\d+)/);
+              return m ? Number(m[1]) : 0;
+            };
+
+            const serverIdleTs = getManifestTs(manifest.idleMedia);
+            const serverHasNewerIdle = Boolean(manifest.idleMedia && (!idbIdle?.url || (serverIdleTs > 0 && serverIdleTs > (idbIdle.updatedAt || 0) + 1000)));
+            if (serverHasNewerIdle) {
               setIdleMediaSrc(manifest.idleMedia);
+              const isUrlVideo = /\.(mp4|webm|mov|m4v|mkv|avi)(\?|$)/i.test(manifest.idleMedia);
               const storedType = safeGetItem('companionIdleType');
-              setIsIdleVideo(storedType ? storedType === 'video' : manifest.idleMedia.includes('.mp4') || manifest.idleMedia.includes('.webm'));
+              setIsIdleVideo(isUrlVideo || storedType === 'video');
+              fetch(manifest.idleMedia)
+                .then(r => (r.ok ? r.blob() : null))
+                .then(b => {
+                  if (b && b.size > 0) saveMedia('idleMedia', b).catch(() => {});
+                })
+                .catch(() => {});
+            } else if (idbIdle?.blob && !manifest.idleMedia) {
+              setTimeout(() => {
+                uploadBlobToServer('idleMedia', idbIdle.blob!, detectedIdleVideo ? 'idle.mp4' : 'idle.jpg').catch(() => {});
+              }, 1500);
             }
-            if (manifest.talkingMedia) {
+
+            const serverTalkingTs = getManifestTs(manifest.talkingMedia);
+            const serverHasNewerTalking = Boolean(manifest.talkingMedia && (!idbTalking?.url || (serverTalkingTs > 0 && serverTalkingTs > (idbTalking.updatedAt || 0) + 1000)));
+            if (serverHasNewerTalking) {
               setTalkingMediaSrc(manifest.talkingMedia);
+              fetch(manifest.talkingMedia)
+                .then(r => (r.ok ? r.blob() : null))
+                .then(b => {
+                  if (b && b.size > 0) saveMedia('talkingMedia', b).catch(() => {});
+                })
+                .catch(() => {});
+            } else if (idbTalking?.blob && !manifest.talkingMedia) {
+              setTimeout(() => {
+                uploadBlobToServer('talkingMedia', idbTalking.blob!, 'talking.mp4').catch(() => {});
+              }, 1500);
             }
           }
         } catch (mErr) {}
-
-        const savedIdle = await loadMedia('idleMedia');
-        if (savedIdle && !idleMediaSrc) {
-          setIdleMediaSrc(savedIdle);
-          const storedType = safeGetItem('companionIdleType');
-          if (storedType) {
-            setIsIdleVideo(storedType === 'video');
-          } else {
-            setIsIdleVideo(savedIdle.startsWith('data:video') || savedIdle.endsWith('.mp4'));
-          }
-        }
-        
-        const savedTalking = await loadMedia('talkingMedia');
-        if (savedTalking && !talkingMediaSrc) setTalkingMediaSrc(savedTalking);
-
-        // Triggers
-        const loadedTriggers = await loadTriggers();
-        if (loadedTriggers && loadedTriggers.length > 0) {
-          setTriggers(loadedTriggers);
-        } else {
-          const defaultActions: VideoTrigger[] = [
-            { id: '1', keyword: 'laugh', videoDataUrl: '' },
-            { id: '2', keyword: 'sip', videoDataUrl: '' },
-            { id: '3', keyword: 'jog', videoDataUrl: '' },
-            { id: '4', keyword: 'groan', videoDataUrl: '' },
-          ];
-          setTriggers(defaultActions);
-          await saveTriggers(defaultActions);
-        }
       } catch (err) {
         console.warn("Failed to load stored state:", err);
       }
@@ -253,14 +303,18 @@ Core Identity & Human Conversational Dynamics:
       .catch(() => {});
   }, []);
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'idle' | 'talking') => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const processUploadedMediaFile = async (file: File, type: 'idle' | 'talking') => {
     try {
-      const isVideo = file.type.startsWith('video/');
-      const objectUrl = URL.createObjectURL(file);
-      
+      const isVideo = type === 'talking' || file.type.startsWith('video/') || /\.(mp4|webm|mov|m4v|mkv|avi)$/i.test(file.name);
+      const fallbackMime = isVideo ? 'video/mp4' : 'image/jpeg';
+      const label = type === 'idle' ? (isVideo ? 'Idle Video' : 'Idle Photo') : 'Talking Video';
+      setUploadStatus(`Saving ${label}...`);
+
+      // Read into an independent RAM Blob BEFORE input value is cleared
+      const memBlob = await toMemoryBlob(file, fallbackMime);
+      const objectUrl = URL.createObjectURL(memBlob);
+      const key = type === 'idle' ? 'idleMedia' : 'talkingMedia';
+
       if (type === 'idle') {
         setIdleMediaSrc(objectUrl);
         setIsIdleVideo(isVideo);
@@ -269,33 +323,34 @@ Core Identity & Human Conversational Dynamics:
         setTalkingMediaSrc(objectUrl);
       }
 
-      // Upload to server for permanent cross-tab storage
-      const reader = new FileReader();
-      reader.onload = async () => {
-        const fileData = reader.result as string;
-        try {
-          const res = await fetch('/api/upload-media', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ key: type === 'idle' ? 'idleMedia' : 'talkingMedia', fileData })
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (data.url) {
-              if (type === 'idle') setIdleMediaSrc(data.url);
-              else setTalkingMediaSrc(data.url);
-            }
-          }
-        } catch (uErr) {
-          console.warn("Server upload warning:", uErr);
-        }
-      };
-      reader.readAsDataURL(file);
+      // Await BOTH IndexedDB and Server disk upload with live progress so the user knows it's truly saved
+      const [idbSaved, serverUrl] = await Promise.all([
+        saveMedia(key, memBlob).catch(() => false),
+        uploadBlobToServer(key, memBlob, file.name, (pct) => {
+          setUploadStatus(`Saving ${label}... ${pct}%`);
+        }).catch(() => null),
+      ]);
 
-      await saveMedia(type === 'idle' ? 'idleMedia' : 'talkingMedia', file);
+      if (idbSaved || serverUrl) {
+        setUploadStatus(`${label} saved`);
+        setTimeout(() => setUploadStatus(null), 2500);
+      } else {
+        setUploadStatus(`Failed to persist ${label} — check file size`);
+        setTimeout(() => setUploadStatus(null), 4000);
+      }
     } catch (err) {
       console.error("Failed to upload avatar media:", err);
+      setUploadStatus('Upload failed — try another video file');
+      setTimeout(() => setUploadStatus(null), 3500);
     }
+  };
+
+  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>, type: 'idle' | 'talking') => {
+    const inputEl = e.currentTarget;
+    const file = inputEl.files?.[0];
+    if (!file) return;
+    await processUploadedMediaFile(file, type);
+    try { inputEl.value = ''; } catch (err) {}
   };
 
   const handleGenerateOmniVideos = async () => {
@@ -395,15 +450,6 @@ Core Identity & Human Conversational Dynamics:
     aiId: kindroidAiId,
     voice,
     accent,
-    onCompanionMessage: (msg) => {
-      const lower = msg.toLowerCase();
-      triggers.forEach(t => {
-        if (t.videoDataUrl && lower.includes(t.keyword.toLowerCase())) {
-          setActiveTriggerId(t.id);
-          setActiveVideoSrc(t.videoDataUrl);
-        }
-      });
-    }
   });
 
   const geminiVoice = useLiveVoice(memory, persona, voice, accent);
@@ -427,6 +473,31 @@ Core Identity & Human Conversational Dynamics:
 
 
   const isThinking = (activeController as any).isThinking || false;
+  const coProcessorStatus = (geminiVoice as any).coProcessorStatus || null;
+  const lastUserVocalCue = geminiVoice.lastUserVocalCue;
+  const emotionalResonance = geminiVoice.emotionalResonance;
+  const nonVerbalReaction = geminiVoice.nonVerbalReaction;
+
+  const triggerAvatarReaction = (effect: 'teasing' | 'laughter' | 'gasp' | 'sigh' | 'hum', durationMs: number = 2800) => {
+    setReactionEffect(effect);
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = setTimeout(() => setReactionEffect(null), durationMs);
+  };
+
+  useEffect(() => {
+    if (emotionalResonance?.cue) {
+      const c = emotionalResonance.cue as 'teasing' | 'laughter' | 'gasp' | 'sigh' | 'hum';
+      if (['teasing', 'laughter', 'gasp', 'sigh', 'hum'].includes(c)) {
+        triggerAvatarReaction(c, 3000);
+      }
+    }
+  }, [emotionalResonance]);
+
+  useEffect(() => {
+    if (nonVerbalReaction?.effect) {
+      triggerAvatarReaction(nonVerbalReaction.effect, 2800);
+    }
+  }, [nonVerbalReaction]);
 
   const switchAiEngine = (newEngine: 'kindroid' | 'gemini') => {
     if (isConnected) {
@@ -474,18 +545,50 @@ Core Identity & Human Conversational Dynamics:
   const handleAddTrigger = async (keyword: string, file: File) => {
     try {
       const id = Date.now().toString();
-      const objectUrl = URL.createObjectURL(file);
+      const cleanKeyword = (keyword.trim() || file.name.replace(/\.[^/.]+$/, '') || 'action').toLowerCase();
+      setUploadStatus(`Saving "${cleanKeyword}" clip...`);
+
+      // Read file into RAM-backed Blob before input element resets
+      const memBlob = await toMemoryBlob(file, file.type || 'video/mp4');
+      const objectUrl = URL.createObjectURL(memBlob);
+
       const newTrigger: VideoTrigger = {
         id,
-        keyword: keyword.trim().toLowerCase(),
+        keyword: cleanKeyword,
         videoDataUrl: objectUrl
       };
-      await saveTriggerVideoBlob(id, file);
-      const updated = [...triggers, newTrigger];
-      setTriggers(updated);
-      await saveTriggers(updated);
+      const initialList = [...triggersRef.current, newTrigger];
+      triggersRef.current = initialList;
+      setTriggers(initialList);
+
+      // Await BOTH IndexedDB + chunked server upload with live progress
+      const { serverUrl, idbSaved } = await saveTriggerVideoBlob(id, memBlob, file.name, (pct) => {
+        setUploadStatus(`Saving "${cleanKeyword}"... ${pct}%`);
+      });
+
+      const finalUrl = serverUrl || objectUrl;
+      const persistedList = triggersRef.current.map(t =>
+        t.id === id ? { ...t, videoDataUrl: finalUrl } : t
+      );
+      // Keep fast RAM objectUrl in React state if IDB/memory active, OR serverUrl when IDB quota was exceeded; always persist serverUrl to triggers.json
+      const uiList = triggersRef.current.map(t =>
+        t.id === id ? { ...t, videoDataUrl: idbSaved ? objectUrl : (serverUrl || objectUrl) } : t
+      );
+      triggersRef.current = uiList;
+      setTriggers(uiList);
+      await saveTriggers(persistedList);
+
+      if (idbSaved || serverUrl) {
+        setUploadStatus(`Saved "${cleanKeyword}" action clip`);
+        setTimeout(() => setUploadStatus(null), 2500);
+      } else {
+        setUploadStatus(`Failed to save "${cleanKeyword}" — check file size`);
+        setTimeout(() => setUploadStatus(null), 4000);
+      }
     } catch (err) {
-      console.error("Failed to add trigger:", err);
+      console.warn("Failed to add trigger:", err);
+      setUploadStatus('Failed to load action video');
+      setTimeout(() => setUploadStatus(null), 3000);
     }
   };
 
@@ -495,38 +598,42 @@ Core Identity & Human Conversational Dynamics:
         setActiveTriggerId(null);
         setActiveVideoSrc(null);
       }
-      const objectUrl = URL.createObjectURL(file);
-      await saveTriggerVideoBlob(id, file);
-      const updated = triggers.map(t => t.id === id ? { ...t, videoDataUrl: objectUrl } : t);
-      setTriggers(updated);
-      await saveTriggers(updated);
-    } catch (err) {
-      console.error("Failed to update trigger video:", err);
-    }
-  };
+      setUploadStatus('Saving action video...');
+      const memBlob = await toMemoryBlob(file, file.type || 'video/mp4');
+      const objectUrl = URL.createObjectURL(memBlob);
 
-  const handleAddSampleTrigger = async (type: 'sip' | 'laugh' | 'wink') => {
-    try {
-      setIsGeneratingSample(true);
-      const videoDataUrl = await generateSampleReactionVideo(type);
-      const label = type === 'sip' ? 'sip drink' : type === 'laugh' ? 'laugh' : 'wink';
-      const id = Date.now().toString();
-      const newTrigger: VideoTrigger = {
-        id,
-        keyword: label,
-        videoDataUrl
-      };
-      if (videoDataUrl) {
-        await saveTriggerVideoBlob(id, videoDataUrl);
+      const initialList = triggersRef.current.map(t =>
+        t.id === id ? { ...t, videoDataUrl: objectUrl } : t
+      );
+      triggersRef.current = initialList;
+      setTriggers(initialList);
+
+      const { serverUrl, idbSaved } = await saveTriggerVideoBlob(id, memBlob, file.name, (pct) => {
+        setUploadStatus(`Saving action video... ${pct}%`);
+      });
+
+      const finalUrl = serverUrl || objectUrl;
+      const persistedList = triggersRef.current.map(t =>
+        t.id === id ? { ...t, videoDataUrl: finalUrl } : t
+      );
+      const uiList = triggersRef.current.map(t =>
+        t.id === id ? { ...t, videoDataUrl: idbSaved ? objectUrl : (serverUrl || objectUrl) } : t
+      );
+      triggersRef.current = uiList;
+      setTriggers(uiList);
+      await saveTriggers(persistedList);
+
+      if (idbSaved || serverUrl) {
+        setUploadStatus('Action video saved');
+        setTimeout(() => setUploadStatus(null), 2500);
+      } else {
+        setUploadStatus('Failed to persist action video');
+        setTimeout(() => setUploadStatus(null), 4000);
       }
-      const updated = [...triggers, newTrigger];
-      setTriggers(updated);
-      await saveTriggers(updated);
-    } catch (err: any) {
-      console.error("Failed to generate sample action video:", err);
-      alert("Could not generate sample video: " + (err.message || String(err)));
-    } finally {
-      setIsGeneratingSample(false);
+    } catch (err) {
+      console.warn("Failed to update trigger video:", err);
+      setUploadStatus('Failed to update action video');
+      setTimeout(() => setUploadStatus(null), 3000);
     }
   };
 
@@ -536,7 +643,9 @@ Core Identity & Human Conversational Dynamics:
       setActiveVideoSrc(null);
     }
     await deleteMedia(`trigger_video_${id}`);
-    const updated = triggers.filter(t => t.id !== id);
+    await fetch(`/api/triggers/${encodeURIComponent(id)}`, { method: 'DELETE' }).catch(() => {});
+    const updated = triggersRef.current.filter(t => t.id !== id);
+    triggersRef.current = updated;
     setTriggers(updated);
     await saveTriggers(updated);
   };
@@ -550,11 +659,12 @@ Core Identity & Human Conversational Dynamics:
     }
   };
 
-  const handleAccentChange = (newAccent: 'latina' | 'african-american') => {
-    setAccent(newAccent);
-    safeSetItem('companionAccent', newAccent);
+  const handleAccentChange = (newAccent: string) => {
+    const normalized = (newAccent || 'american').toLowerCase();
+    setAccent(normalized);
+    safeSetItem('companionAccent', normalized);
     if (isConnected && aiEngine === 'gemini') {
-      geminiVoice.switchAccent(newAccent);
+      geminiVoice.switchAccent(normalized);
     }
   };
 
@@ -566,40 +676,88 @@ Core Identity & Human Conversational Dynamics:
     wasConnected.current = isConnected;
   }, [isConnected]);
 
-  // Memory Consolidation
+  // Listen for automatic background episodic memory updates during live voice calls
+  useEffect(() => {
+    const handleAutoMemory = async (e: Event) => {
+      const detail = (e as CustomEvent).detail;
+      if (detail?.memory) {
+        setMemory(detail.memory);
+        try {
+          const encrypted = await encryptData(detail.memory);
+          safeSetItem('companionMemory', encrypted);
+          const newEntry: MemoryEntry = {
+            id: Date.now().toString(),
+            date: new Date().toISOString(),
+            summary: detail.memory,
+            recentSnippet: detail.snippet || 'Automatic live call memory update'
+          };
+          await saveMemoryEntry(newEntry);
+          setMemoryHistory(prev => [newEntry, ...prev.slice(0, 29)]);
+        } catch (err) {}
+      }
+    };
+    window.addEventListener('companion-auto-memory-updated', handleAutoMemory);
+    return () => window.removeEventListener('companion-auto-memory-updated', handleAutoMemory);
+  }, []);
+
+  // Memory Consolidation with automatic local fallback if server is restarting
   const commitMemory = async () => {
     if (transcripts.length === 0) return;
     setIsUpdatingMemory(true);
+    const recentConversation = transcripts
+      .map(t => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text}`)
+      .join('\n');
+
     try {
-      const recentConversation = transcripts.map(t => `${t.role === 'user' ? 'User' : 'Assistant'}: ${t.text}`).join('\n');
-      const response = await fetch('/api/memory/summarize', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          recentConversation,
-          previousMemory: memory,
-        })
-      });
+      let summarizedMemory = '';
 
-      if (!response.ok) throw new Error("Summarization failed");
-      const data = await response.json();
-      
-      if (data.memory) {
-        setMemory(data.memory);
-        const encrypted = await encryptData(data.memory);
-        safeSetItem('companionMemory', encrypted);
-
-        const newEntry: MemoryEntry = {
-          id: Date.now().toString(),
-          date: new Date().toISOString(),
-          summary: data.memory,
-          recentSnippet: recentConversation.slice(0, 300) + '...'
-        };
-        await saveMemoryEntry(newEntry);
-        setMemoryHistory(prev => [newEntry, ...prev]);
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const response = await fetch('/api/memory/summarize', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              recentConversation,
+              previousMemory: memory,
+            }),
+          });
+          if (response.ok) {
+            const data = await response.json();
+            if (data?.memory) {
+              summarizedMemory = data.memory;
+              break;
+            }
+          }
+        } catch {
+          if (attempt === 0) {
+            await new Promise(resolve => setTimeout(resolve, 1200));
+          }
+        }
       }
-    } catch (e) {
-      console.error("Failed to update memory", e);
+
+      if (!summarizedMemory) {
+        const snippetLines = transcripts
+          .slice(-6)
+          .map(t => `${t.role === 'user' ? 'Cosmo' : 'Aeris'}: ${t.text}`)
+          .join(' | ');
+        const fallbackLine = `- Recent session (${new Date().toLocaleTimeString()}): ${snippetLines.slice(0, 280)}`;
+        summarizedMemory = memory ? `${memory}\n${fallbackLine}` : fallbackLine;
+      }
+
+      setMemory(summarizedMemory);
+      const encrypted = await encryptData(summarizedMemory);
+      safeSetItem('companionMemory', encrypted);
+
+      const newEntry: MemoryEntry = {
+        id: Date.now().toString(),
+        date: new Date().toISOString(),
+        summary: summarizedMemory,
+        recentSnippet: recentConversation.slice(0, 300) + '...'
+      };
+      await saveMemoryEntry(newEntry);
+      setMemoryHistory(prev => [newEntry, ...prev]);
+    } catch {
+      // Silently ignore local storage / IndexedDB edge errors
     } finally {
       setIsUpdatingMemory(false);
     }
@@ -643,8 +801,12 @@ Core Identity & Human Conversational Dynamics:
           </div>
 
           <div className="flex items-center gap-1.5 px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-full bg-white/5 border border-white/10 text-[11px] sm:text-xs text-zinc-300">
-            <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'}`} />
-            <span className="hidden sm:inline">{isConnected ? (isSpeaking ? 'Speaking' : isUserTalking ? 'Listening' : 'Connected') : 'Offline'}</span>
+            <span className={`w-2 h-2 rounded-full ${isConnected ? (isThinking ? 'bg-amber-400 animate-ping' : 'bg-emerald-400 animate-pulse') : 'bg-zinc-500'}`} />
+            <span className="hidden sm:inline">
+              {isConnected
+                ? (isSpeaking ? 'Speaking' : isThinking ? 'Thinking...' : isUserTalking ? 'Listening' : (coProcessorStatus || 'Connected'))
+                : 'Offline'}
+            </span>
           </div>
         </div>
 
@@ -676,58 +838,42 @@ Core Identity & Human Conversational Dynamics:
                   ? 'bg-purple-600 text-white shadow-sm'
                   : 'text-zinc-400 hover:text-white'
               }`}
-              title="Use Gemini Live Real-time Engine"
+              title="Gemini 4 Hydrogen Intelligence Engine"
             >
               <Sparkles size={12} className={aiEngine === 'gemini' ? "text-white" : "text-zinc-400"} />
-              <span className="hidden sm:inline">Gemini</span>
+              <span className="hidden sm:inline">Hydrogen</span>
             </button>
           </div>
 
-          {/* Accent Selection */}
-          <div className="flex items-center p-0.5 rounded-xl bg-white/5 border border-white/10 text-xs shrink-0">
-            <button
-              type="button"
-              onClick={() => handleAccentChange('latina')}
-              className={`px-2 py-1 rounded-lg font-medium transition-all ${
-                accent === 'latina' 
-                  ? 'bg-purple-600 text-white shadow-sm' 
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-              title="Latina Accent (Phonetic & intonation only)"
+          {/* Accent Selection (All 6 Accents) */}
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/5 border border-white/10 text-xs shrink-0 whitespace-nowrap">
+            <Globe size={12} className="text-purple-400 shrink-0" />
+            <select
+              aria-label="Companion Voice Accent"
+              value={accent}
+              onChange={(e) => handleAccentChange(e.target.value)}
+              className="bg-transparent text-white font-medium focus:outline-none cursor-pointer pr-1"
             >
-              Latina
-            </button>
-            <button
-              type="button"
-              onClick={() => handleAccentChange('african-american')}
-              className={`px-2 py-1 rounded-lg font-medium transition-all ${
-                accent === 'african-american' 
-                  ? 'bg-purple-600 text-white shadow-sm' 
-                  : 'text-zinc-400 hover:text-white'
-              }`}
-              title="African American Accent (Phonetic & intonation only)"
-            >
-              AAE
-            </button>
+              {ACCENT_OPTIONS.map((opt) => (
+                <option key={opt.id} value={opt.id} className="bg-zinc-900 text-white">
+                  {opt.shortLabel}
+                </option>
+              ))}
+            </select>
           </div>
 
           {/* Voice Studio */}
           {(() => {
             const currentVoiceObj = ALL_VOICES.find(v => v.id.toLowerCase() === voice.toLowerCase());
             const displayVoiceName = currentVoiceObj ? currentVoiceObj.name : voice;
-            const isEleven = currentVoiceObj?.provider === 'elevenlabs' || voice.length > 15;
             return (
               <button
                 type="button"
                 onClick={() => setShowVoiceStudio(true)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium transition-all shadow-sm shrink-0 ${
-                  isEleven
-                    ? 'bg-amber-950/40 border border-amber-500/40 text-amber-200 hover:bg-amber-900/50 hover:border-amber-500/60'
-                    : 'bg-purple-950/40 border border-purple-500/30 text-purple-200 hover:bg-purple-900/50 hover:border-purple-500/50'
-                }`}
-                title="Open Voice Studio: ElevenLabs Human Voices & Gemini Live"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium transition-all shadow-sm shrink-0 bg-purple-950/40 border border-purple-500/30 text-purple-200 hover:bg-purple-900/50 hover:border-purple-500/50"
+                title="Open Voice Studio: Gemini Live Voices"
               >
-                <Volume2 size={13} className={isEleven ? "text-amber-400" : "text-purple-400"} />
+                <Volume2 size={13} className="text-purple-400" />
                 <span className="hidden md:inline">Voice:</span>
                 <span className="font-semibold text-white">{displayVoiceName}</span>
               </button>
@@ -765,6 +911,21 @@ Core Identity & Human Conversational Dynamics:
           >
             <Brain size={13} />
             <span className="hidden lg:inline">Memory</span>
+          </button>
+
+          {/* Toggle Transcriptions (Off by Default so video is never affected) */}
+          <button
+            type="button"
+            onClick={() => setShowTranscriptions(!showTranscriptions)}
+            className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border transition-all shrink-0 ${
+              showTranscriptions 
+                ? 'bg-purple-600/40 border-purple-400 text-purple-200 shadow-sm' 
+                : 'bg-white/5 border-white/10 text-zinc-400 hover:bg-white/10 hover:text-white'
+            }`}
+            title={showTranscriptions ? "Hide Transcriptions" : "Transcriptions Off (Click to toggle)"}
+          >
+            <MessageSquare size={13} />
+            <span className="hidden sm:inline">{showTranscriptions ? 'Captions: On' : 'Captions: Off'}</span>
           </button>
 
           {/* Live Chat & Analytical Dialogue Log */}
@@ -805,6 +966,17 @@ Core Identity & Human Conversational Dynamics:
                 {triggers.length}
               </span>
             )}
+          </button>
+
+          {/* AI Media Studio Button (Nano Banana 2.1 Image Create/Edit + Omni 1.2 Flash Video Generation) */}
+          <button
+            type="button"
+            onClick={() => setShowMediaStudio(true)}
+            className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-medium bg-indigo-600/30 border border-indigo-400/50 text-indigo-200 hover:bg-indigo-600/50 hover:text-white transition-all shadow-sm shrink-0"
+            title="Open AI Media Studio: Create & Edit Images (Nano Banana 2.1) and Generate/Animate Videos (Omni 1.2 Flash)"
+          >
+            <Wand2 size={13} className="text-indigo-300" />
+            <span className="hidden sm:inline">AI Studio</span>
           </button>
 
           {/* Open Full App in New Tab for Unconstrained Mic Permission */}
@@ -859,28 +1031,27 @@ Core Identity & Human Conversational Dynamics:
           {/* Top Quick Actions Bar (Separated outside video) */}
           {uiVisible && (
             <div className="w-full max-w-2xl flex items-center justify-between gap-2 px-2 py-1 mb-1 shrink-0">
-              {/* Quick Action Clip Buttons Strip */}
+              {/* Quick Action Clip Buttons Strip (Only manually uploaded videos appear) */}
               <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-0.5">
-                {triggers.map(t => {
+
+                {triggers.filter(t => Boolean(t.videoDataUrl && t.videoDataUrl.trim())).map(t => {
                   const isPlaying = (activeTriggerId && activeTriggerId === t.id) || (!!t.videoDataUrl && activeVideoSrc === t.videoDataUrl);
                   return (
                     <button
                       key={t.id}
                       type="button"
                       onClick={() => handleTriggerClick(t)}
-                      title={t.videoDataUrl ? (isPlaying ? `Stop "${t.keyword}"` : `Play "${t.keyword}" video reaction`) : `No video attached to "${t.keyword}" - click to configure`}
-                      className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border transition-all shrink-0 shadow-sm ${
+                      title={isPlaying ? `Stop "${t.keyword}"` : `Play "${t.keyword}" video`}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-medium border transition-all whitespace-nowrap shrink-0 shadow-sm ${
                         isPlaying 
                           ? 'bg-purple-600 border-purple-300 text-white shadow-purple-500/40 ring-1 ring-purple-400' 
-                          : t.videoDataUrl
-                          ? 'bg-black/60 border-white/15 text-zinc-200 hover:text-white hover:bg-black/80 hover:border-purple-400/40'
-                          : 'bg-black/50 border-amber-500/30 text-amber-300 hover:bg-amber-950/40'
+                          : 'bg-black/60 border-white/15 text-zinc-200 hover:text-white hover:bg-black/80 hover:border-purple-400/40'
                       }`}
                     >
                       {isPlaying ? (
                         <Square size={10} fill="currentColor" className="text-white animate-pulse" />
                       ) : (
-                        <Play size={10} fill="currentColor" className={t.videoDataUrl ? "text-purple-400" : "text-amber-400"} />
+                        <Play size={10} fill="currentColor" className="text-purple-400" />
                       )}
                       <span className="capitalize">{t.keyword}</span>
                     </button>
@@ -888,54 +1059,81 @@ Core Identity & Human Conversational Dynamics:
                 })}
               </div>
 
-              {/* Media Controls Action Buttons */}
+              {/* Optional Single-Line Inline Readout ONLY if user manually toggles Captions On (Zero height change, never shrinks or overlays video) */}
+              {showTranscriptions && transcripts.length > 0 && (
+                <div className="flex-1 min-w-0 px-2 text-center truncate text-xs text-zinc-300 select-text">
+                  <span className={`font-semibold mr-1 uppercase text-[10px] ${
+                    transcripts[transcripts.length - 1].role === 'user' ? 'text-emerald-400' : 'text-purple-400'
+                  }`}>
+                    {transcripts[transcripts.length - 1].role === 'user' ? 'Cosmo' : companionName}:
+                  </span>
+                  <span>{transcripts[transcripts.length - 1].text}</span>
+                </div>
+              )}
+
+              {/* Media Controls Action Buttons (Native <label> file inputs so iframe/browser never blocks file dialog) */}
               <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => appIdleFileInputRef.current?.click()}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-950/70 border border-purple-500/40 text-xs font-medium hover:bg-purple-900/70 text-purple-200 transition-all shrink-0 shadow-sm"
+                {uploadStatus && (
+                  <span className="text-[11px] px-2 py-0.5 rounded-lg bg-emerald-950/80 border border-emerald-500/40 text-emerald-300 font-medium animate-pulse">
+                    {uploadStatus}
+                  </span>
+                )}
+
+                <label
+                  className="cursor-pointer flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-950/70 border border-purple-500/40 text-xs font-medium hover:bg-purple-900/70 text-purple-200 transition-all shrink-0 shadow-sm"
                   title="Upload or change Idle Media (portrait image or video)"
                 >
                   <Upload size={12} className="text-purple-400" />
                   <span>Idle Media</span>
-                </button>
+                  <input
+                    type="file"
+                    accept="image/*,video/*,.mp4,.webm,.mov,.m4v"
+                    ref={appIdleFileInputRef}
+                    className="sr-only"
+                    onChange={(e) => handleImageUpload(e, 'idle')}
+                  />
+                </label>
 
-                <button
-                  type="button"
-                  onClick={() => appTalkingFileInputRef.current?.click()}
-                  className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-950/70 border border-purple-500/40 text-xs font-medium hover:bg-purple-900/70 text-purple-200 transition-all shrink-0 shadow-sm"
+                <label
+                  className="cursor-pointer flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-purple-950/70 border border-purple-500/40 text-xs font-medium hover:bg-purple-900/70 text-purple-200 transition-all shrink-0 shadow-sm"
                   title="Upload or change Talking Video loop"
                 >
                   <Upload size={12} className="text-purple-400" />
                   <span>Talking Video</span>
-                </button>
+                  <input
+                    type="file"
+                    accept="video/*,.mp4,.webm,.mov,.m4v"
+                    ref={appTalkingFileInputRef}
+                    className="sr-only"
+                    onChange={(e) => handleImageUpload(e, 'talking')}
+                  />
+                </label>
+
+                <label
+                  className="cursor-pointer flex items-center gap-1 px-2.5 py-1 rounded-xl bg-zinc-900/80 border border-white/15 text-xs font-medium hover:bg-purple-950/70 hover:border-purple-500/40 text-zinc-200 hover:text-white transition-all shrink-0 shadow-sm"
+                  title="Quickly upload a custom Action Video clip"
+                >
+                  <Plus size={12} className="text-purple-400" />
+                  <span>Action Clip</span>
+                  <input
+                    type="file"
+                    accept="video/*,.mp4,.webm,.mov,.m4v"
+                    className="sr-only"
+                    onChange={async (e) => {
+                      const inputEl = e.currentTarget;
+                      const file = inputEl.files?.[0];
+                      if (!file) return;
+                      const defaultName = file.name.replace(/\.[^/.]+$/, '') || 'action';
+                      await handleAddTrigger(defaultName, file);
+                      try { inputEl.value = ''; } catch (err) {}
+                    }}
+                  />
+                </label>
               </div>
             </div>
           )}
 
-          {/* Hidden App-Level Media Inputs */}
-          <input 
-            type="file" 
-            accept="image/*,video/*"
-            ref={appIdleFileInputRef}
-            className="hidden"
-            onClick={(e) => {
-              (e.target as HTMLInputElement).value = '';
-            }}
-            onChange={(e) => handleImageUpload(e, 'idle')}
-          />
-          <input 
-            type="file" 
-            accept="video/*"
-            ref={appTalkingFileInputRef}
-            className="hidden"
-            onClick={(e) => {
-              (e.target as HTMLInputElement).value = '';
-            }}
-            onChange={(e) => handleImageUpload(e, 'talking')}
-          />
-
-          {/* Avatar Video Canvas - completely unobstructed & maximized */}
+          {/* Avatar Video Canvas - completely unobstructed & maximized; never shrinks or shifts */}
           <div className="flex-1 w-full h-full flex items-center justify-center min-h-0 overflow-hidden">
             <CompanionAvatar
               idleMediaSrc={idleMediaSrc}
@@ -949,39 +1147,13 @@ Core Identity & Human Conversational Dynamics:
                 setActiveVideoSrc(null);
               }}
               onImageUpload={handleImageUpload}
+              onFileDrop={(file, type) => processUploadedMediaFile(file, type)}
               isSpeaking={isSpeaking}
               volume={volume}
+              reactionEffect={reactionEffect}
+              resonanceMood={emotionalResonance?.companionMood || null}
             />
           </div>
-
-          {/* Subtitle & Status Strip Below Video - non-obstructive */}
-          {uiVisible && (
-            <div className="w-full max-w-2xl px-2 pt-1 flex flex-col items-center gap-1 shrink-0">
-              {/* Thinking / Replying Status */}
-              {isThinking && (
-                <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-purple-950/85 border border-purple-500/40 text-xs text-purple-200 shadow-md animate-fadeIn">
-                  <Loader2 size={12} className="animate-spin text-purple-400" />
-                  <span>{companionName} is replying...</span>
-                </div>
-              )}
-
-              {/* Live Speech Caption */}
-              {transcripts.length > 0 && (
-                <div className="w-full text-center animate-fadeIn">
-                  <div className="inline-block max-w-xl px-3.5 py-1.5 rounded-xl bg-black/75 border border-white/10 text-xs text-white shadow-lg">
-                    <span className={`font-semibold mr-1.5 uppercase text-[10px] tracking-wider ${
-                      transcripts[transcripts.length - 1].role === 'user' ? 'text-emerald-400' : 'text-purple-400'
-                    }`}>
-                      {transcripts[transcripts.length - 1].role === 'user' ? 'Cosmo' : companionName}:
-                    </span>
-                    <span className="text-zinc-200 leading-relaxed select-text">
-                      {transcripts[transcripts.length - 1].text}
-                    </span>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
         </div>
 
         {/* Triggers Management Modal Overlay */}
@@ -999,51 +1171,14 @@ Core Identity & Human Conversational Dynamics:
                 </button>
               </div>
               <p className="text-xs text-zinc-400 leading-relaxed">
-                Upload short reaction clips that appear as action buttons on screen. Click a button to play reaction instantly.
+                Upload and manage video clips for your on-screen video trigger buttons. Click any button to play or stop its video clip instantly.
               </p>
-
-              {/* Quick Sample Action Generators */}
-              <div className="p-3 rounded-xl bg-purple-950/25 border border-purple-500/20 flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-medium text-purple-200 flex items-center gap-1.5">
-                    <Sparkles size={12} className="text-purple-400" />
-                    <span>Instant Reaction Clips</span>
-                  </span>
-                  {isGeneratingSample && <Loader2 size={12} className="animate-spin text-purple-400" />}
-                </div>
-                <div className="flex flex-wrap gap-1.5 pt-1">
-                  <button
-                    type="button"
-                    disabled={isGeneratingSample}
-                    onClick={() => handleAddSampleTrigger('sip')}
-                    className="px-2.5 py-1 rounded-lg bg-purple-900/40 hover:bg-purple-900/70 border border-purple-500/30 text-[11px] text-purple-200 transition-all disabled:opacity-50"
-                  >
-                    🥤 + Sip Drink
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isGeneratingSample}
-                    onClick={() => handleAddSampleTrigger('laugh')}
-                    className="px-2.5 py-1 rounded-lg bg-purple-900/40 hover:bg-purple-900/70 border border-purple-500/30 text-[11px] text-purple-200 transition-all disabled:opacity-50"
-                  >
-                    😂 + Laugh
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isGeneratingSample}
-                    onClick={() => handleAddSampleTrigger('wink')}
-                    className="px-2.5 py-1 rounded-lg bg-purple-900/40 hover:bg-purple-900/70 border border-purple-500/30 text-[11px] text-purple-200 transition-all disabled:opacity-50"
-                  >
-                    ✨ + Wink
-                  </button>
-                </div>
-              </div>
 
               {/* Current Action Buttons */}
               <div className="flex flex-col gap-2.5">
-                <span className="text-xs font-medium text-zinc-300">Configured Buttons ({triggers.length})</span>
+                <span className="text-xs font-medium text-zinc-300">Video Trigger Buttons ({triggers.length})</span>
                 {triggers.length === 0 && (
-                  <p className="text-xs text-zinc-500 italic py-2">No buttons added yet. Add a custom video below or pick an instant clip.</p>
+                  <p className="text-xs text-zinc-500 italic py-2">No video trigger buttons added yet. Upload a custom video clip below.</p>
                 )}
                 {triggers.map(t => {
                   const isPlaying = (activeTriggerId && activeTriggerId === t.id) || (!!t.videoDataUrl && activeVideoSrc === t.videoDataUrl);
@@ -1059,13 +1194,32 @@ Core Identity & Human Conversational Dynamics:
                           )}
                         </div>
                         <div className="flex items-center gap-1.5">
+                          <label className="cursor-pointer px-2 py-1 rounded bg-purple-600/30 hover:bg-purple-600/50 border border-purple-500/40 text-[11px] text-purple-200 hover:text-white font-medium flex items-center gap-1 transition-all">
+                            <Upload size={11} />
+                            <span>{t.videoDataUrl ? 'Change Video' : 'Upload Video'}</span>
+                            <input
+                              type="file"
+                              accept="video/*,.mp4,.webm,.mov,.m4v"
+                              className="sr-only"
+                              onChange={async (e) => {
+                                const inputEl = e.currentTarget;
+                                const f = inputEl.files?.[0];
+                                if (f) {
+                                  await handleUpdateTriggerVideo(t.id, f);
+                                }
+                                try { inputEl.value = ''; } catch (err) {}
+                              }}
+                            />
+                          </label>
                           <button
                             type="button"
                             onClick={() => handleTriggerClick(t)}
                             className={`px-2 py-1 rounded text-[11px] font-medium transition-all ${
                               isPlaying
                                 ? 'bg-purple-600 text-white'
-                                : 'bg-white/10 text-zinc-300 hover:text-white'
+                                : t.videoDataUrl
+                                ? 'bg-white/10 text-zinc-300 hover:text-white cursor-pointer'
+                                : 'bg-white/5 text-zinc-500 cursor-not-allowed opacity-60'
                             }`}
                           >
                             {isPlaying ? 'Stop' : 'Play'}
@@ -1091,33 +1245,30 @@ Core Identity & Human Conversational Dynamics:
                 <input
                   id="trigger-keyword-input"
                   type="text"
-                  placeholder="Button Label (e.g. Laugh, Sip, Dance)"
+                  value={newTriggerKeyword}
+                  onChange={(e) => setNewTriggerKeyword(e.target.value)}
+                  placeholder="Optional Button Label (e.g. Laugh, Smile, Pose — defaults to file name)"
                   className="w-full px-2.5 py-1.5 rounded-lg bg-black/60 border border-white/10 text-xs text-white focus:outline-none focus:border-purple-400"
                 />
-                <input
-                  id="trigger-file-input"
-                  type="file"
-                  accept="video/*"
-                  className="text-xs text-zinc-400 file:mr-2 file:py-1 file:px-2 file:rounded file:border-0 file:text-xs file:bg-purple-600 file:text-white hover:file:bg-purple-700"
-                />
-                <button
-                  type="button"
-                  onClick={() => {
-                    const keywordEl = document.getElementById('trigger-keyword-input') as HTMLInputElement;
-                    const fileEl = document.getElementById('trigger-file-input') as HTMLInputElement;
-                    if (keywordEl?.value && fileEl?.files?.[0]) {
-                      handleAddTrigger(keywordEl.value, fileEl.files[0]);
-                      keywordEl.value = '';
-                      fileEl.value = '';
-                    } else {
-                      alert("Please provide both a button label and a video file.");
-                    }
-                  }}
-                  className="mt-1 w-full py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium flex items-center justify-center gap-1 transition-all"
-                >
-                  <Plus size={13} />
-                  <span>Save New Button</span>
-                </button>
+                <label className="mt-1 w-full py-2 px-3 rounded-lg bg-purple-600 hover:bg-purple-700 text-white text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer transition-all shadow-sm">
+                  <Upload size={13} />
+                  <span>Select & Upload Video File</span>
+                  <input
+                    id="trigger-file-input"
+                    type="file"
+                    accept="video/*,.mp4,.webm,.mov,.m4v"
+                    className="sr-only"
+                    onChange={async (e) => {
+                      const inputEl = e.currentTarget;
+                      const file = inputEl.files?.[0];
+                      if (!file) return;
+                      const label = newTriggerKeyword.trim() || file.name.replace(/\.[^/.]+$/, '') || 'action';
+                      await handleAddTrigger(label, file);
+                      setNewTriggerKeyword('');
+                      try { inputEl.value = ''; } catch (err) {}
+                    }}
+                  />
+                </label>
               </div>
             </div>
           </div>
@@ -1224,6 +1375,17 @@ Core Identity & Human Conversational Dynamics:
                       />
                     </div>
                   </div>
+
+                  {/* Real-time Non-Verbal Vocal Cue & Resonance Readout */}
+                  {(lastUserVocalCue || emotionalResonance) && (
+                    <>
+                      <span className="text-zinc-600">|</span>
+                      <span className="text-[11px] font-medium text-fuchsia-300 capitalize whitespace-nowrap">
+                        {lastUserVocalCue?.cue || emotionalResonance?.cue}
+                        {emotionalResonance?.companionMood ? ` → ${emotionalResonance.companionMood}` : ''}
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </div>
@@ -1380,6 +1542,8 @@ Core Identity & Human Conversational Dynamics:
         selectedVoice={voice}
         onSelectVoice={(v) => handleVoiceChange(v)}
         isConnected={isConnected}
+        accent={accent}
+        onSelectAccent={handleAccentChange}
       />
 
       {/* Live Conversation & Analytical Grading Panel */}
@@ -1404,6 +1568,19 @@ Core Identity & Human Conversational Dynamics:
         aiEngine={aiEngine}
         onSelectEngine={switchAiEngine}
         onUpdateCredentials={updateKindroidCredentials}
+      />
+
+      {/* AI Media Studio Modal (Create/Edit Images + Animate Photo to Video + Text to Video) */}
+      <MediaStudioModal
+        isOpen={showMediaStudio}
+        onClose={() => setShowMediaStudio(false)}
+        currentIdleImage={!isIdleVideo ? idleMediaSrc : null}
+        onApplyMediaFile={async (file, target) => {
+          await processUploadedMediaFile(file, target);
+        }}
+        onAddTriggerFromFile={async (file, keyword) => {
+          await handleAddTrigger(keyword, file);
+        }}
       />
     </div>
   );

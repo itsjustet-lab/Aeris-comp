@@ -496,3 +496,169 @@ export async function generateAnimatedPersonaVideos(
     talkingBlob,
   };
 }
+
+export interface PromptVideoOptions {
+  prompt: string;
+  aspectRatio: '9:16' | '16:9';
+  faceCenter?: [number, number];
+  mouthRegion?: [number, number, number, number];
+  onProgress?: (status: string) => void;
+}
+
+/**
+ * Generates a 9:16 or 16:9 prompt-driven animated video from an image source
+ * using Canvas2D + MediaRecorder so video generation works even without a paid API key.
+ */
+export async function synthesizePromptDrivenVideo(
+  imageSource: string | Blob,
+  options: PromptVideoOptions
+): Promise<{ videoUrl: string; blob: Blob }> {
+  options.onProgress?.('Preparing high-definition frame buffer...');
+  const img = await loadImageSource(imageSource);
+
+  const isLandscape = options.aspectRatio === '16:9';
+  const width = isLandscape ? 864 : 540;
+  const height = isLandscape ? 486 : 960;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+
+  const promptLower = (options.prompt || '').toLowerCase();
+  const isTalkingPrompt = /\b(talk|talking|speak|speaking|say|chat|sing|singing|lip|voice|explain)\b/.test(promptLower);
+  const isWinkPrompt = /\b(wink|flirt|tease|playful)\b/.test(promptLower);
+  const isLaughOrSmile = /\b(laugh|giggle|chuckle|smile|grin|happy|joy)\b/.test(promptLower);
+  const isDanceOrBounce = /\b(dance|dancing|bounce|sway|groove|vibe|move|nod)\b/.test(promptLower);
+
+  // Calculate cover crop so the source image fills the target 9:16 or 16:9 canvas cleanly
+  const imgW = img.naturalWidth || 540;
+  const imgH = img.naturalHeight || 960;
+  const scaleCover = Math.max(width / imgW, height / imgH);
+  const drawW = imgW * scaleCover;
+  const drawH = imgH * scaleCover;
+  const offsetX = (width - drawW) * 0.5;
+  const offsetY = (height - drawH) * 0.35; // Favor upper/face region slightly
+
+  const cx = width * 0.5;
+  const cy = height * 0.52;
+
+  const fps = 24;
+  const totalFrames = 96; // 4.0 seconds smooth loop
+
+  options.onProgress?.('Rendering motion frames (9:16 / 16:9 HD)...');
+
+  const blob = await recordCanvasFrames(
+    canvas,
+    (ctx, frame) => {
+      const t = frame / totalFrames;
+      const phase = t * 2 * Math.PI;
+
+      // Prompt-responsive motion amplitudes
+      const verticalAmp = isDanceOrBounce ? height * 0.014 : isLaughOrSmile ? height * 0.01 : height * 0.0065;
+      const tiltAmp = isDanceOrBounce ? 0.018 : isTalkingPrompt ? 0.011 : 0.007;
+      const scalePulse = isDanceOrBounce ? 0.018 : 0.01;
+
+      const moveY =
+        Math.sin(phase * (isDanceOrBounce ? 2 : 1)) * verticalAmp +
+        (isLaughOrSmile ? Math.sin(phase * 4) * (height * 0.003) : 0);
+      const moveX = isDanceOrBounce ? Math.sin(phase) * (width * 0.01) : Math.sin(phase) * (width * 0.003);
+      const tilt = Math.sin(phase * (isTalkingPrompt ? 2 : 1)) * tiltAmp;
+      const zoom = 1 + scalePulse * Math.sin(phase * 0.5);
+
+      ctx.clearRect(0, 0, width, height);
+
+      ctx.save();
+      ctx.translate(cx + moveX, cy + moveY);
+      ctx.rotate(tilt);
+      ctx.scale(zoom, zoom);
+      ctx.drawImage(img, offsetX - cx, offsetY - cy, drawW, drawH);
+
+      // Talking / Lip-sync articulation if prompt asks for talking/speaking/laughing
+      if (isTalkingPrompt || isLaughOrSmile) {
+        const syllable = Math.max(0, Math.sin(frame * 0.7) * 0.65 + Math.sin(frame * 1.35) * 0.35);
+        const loopFeather = Math.sin(t * Math.PI);
+        const intensity = syllable * loopFeather;
+
+        if (intensity > 0.07) {
+          const mouthY = height * (options.mouthRegion ? (options.mouthRegion[0] + options.mouthRegion[2]) / 200 : 0.58);
+          const mouthX = width * (options.mouthRegion ? (options.mouthRegion[1] + options.mouthRegion[3]) / 200 : 0.5);
+          const mouthW = width * 0.22;
+          const mouthH = height * 0.11;
+          const jawShift = intensity * (height * 0.011);
+
+          ctx.save();
+          ctx.fillStyle = `rgba(30, 14, 20, ${intensity * 0.55})`;
+          ctx.beginPath();
+          ctx.ellipse(
+            mouthX - cx,
+            mouthY - cy + jawShift * 0.35,
+            mouthW * 0.32,
+            mouthH * 0.25 * intensity,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      // Natural Eye Blink (or Wink if prompt specifies wink/flirt)
+      const blinkWindows = [
+        [24, 28],
+        [68, 72],
+      ];
+      for (const [startF, endF] of blinkWindows) {
+        if (frame >= startF && frame <= endF) {
+          const blinkProgress = Math.sin(((frame - startF) / (endF - startF)) * Math.PI);
+          const eyeCenterY = height * (options.faceCenter ? options.faceCenter[1] / 100 - 0.05 : 0.39);
+          const eyeCenterX = width * (options.faceCenter ? options.faceCenter[0] / 100 : 0.5);
+          const eyeW = isWinkPrompt ? width * 0.16 : width * 0.32;
+          const eyeH = height * 0.05;
+          const targetX = isWinkPrompt ? eyeCenterX - width * 0.07 : eyeCenterX;
+
+          ctx.save();
+          ctx.fillStyle = `rgba(22, 14, 22, ${blinkProgress * 0.48})`;
+          ctx.beginPath();
+          ctx.ellipse(
+            targetX - cx,
+            eyeCenterY - cy,
+            eyeW * 0.5,
+            eyeH * 0.5 * blinkProgress,
+            0,
+            0,
+            Math.PI * 2
+          );
+          ctx.fill();
+          ctx.restore();
+        }
+      }
+
+      ctx.restore();
+
+      // Subtle cinematic lighting shimmer
+      ctx.save();
+      const grad = ctx.createRadialGradient(
+        width * (0.5 + 0.08 * Math.sin(phase)),
+        height * (0.4 + 0.05 * Math.cos(phase)),
+        20,
+        width * 0.5,
+        height * 0.5,
+        Math.max(width, height) * 0.75
+      );
+      grad.addColorStop(0, `rgba(255, 245, 238, ${0.035 + 0.02 * Math.sin(phase)})`);
+      grad.addColorStop(1, 'transparent');
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    },
+    totalFrames,
+    fps
+  );
+
+  return {
+    videoUrl: URL.createObjectURL(blob),
+    blob,
+  };
+}
+

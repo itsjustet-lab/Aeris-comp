@@ -314,7 +314,7 @@ export function useKindroidVoice({
           sum += dataArray[i];
         }
         const avg = sum / bufferLength;
-        const normalizedVol = Math.min(1, avg / 90);
+        const normalizedVol = Math.min(1, avg / 45);
         setMicVolume(normalizedVol);
 
         // Check if companion is speaking
@@ -330,7 +330,7 @@ export function useKindroidVoice({
           return;
         }
 
-        const isAboveSpeechThreshold = normalizedVol > 0.09;
+        const isAboveSpeechThreshold = normalizedVol > 0.035;
 
         if (isAboveSpeechThreshold) {
           consecutiveSpeechFrames++;

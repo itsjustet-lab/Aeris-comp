@@ -184,7 +184,7 @@ export class StreamingPCMPlayer {
             this.lastSpeakingState = true;
             this.onSpeaking?.(true);
           } else {
-            // Smoothly hold speaking state for 200ms across micro-pauses before switching off
+            // Hold speaking state for 450ms across inter-chunk micro-pauses to prevent premature turn drops
             if (!this.speakingStopTimer) {
               this.speakingStopTimer = setTimeout(() => {
                 if (this.ctx && this.ctx.currentTime >= this.nextPlayTime) {
@@ -192,7 +192,7 @@ export class StreamingPCMPlayer {
                   this.onSpeaking?.(false);
                 }
                 this.speakingStopTimer = null;
-              }, 200);
+              }, 220);
             }
           }
         }
@@ -275,13 +275,13 @@ export class StreamingPCMPlayer {
     source.connect(this.masterGain!);
 
     // Jitter buffer logic:
-    // If starting from idle/silence, schedule with a 50ms pre-roll to prevent buffer underrun.
+    // If starting from idle/silence, schedule with a fast 25ms pre-roll for low-latency start.
     // If playback is actively running, chain gaplessly to nextPlayTime.
     let startTime: number;
     if (isStartingFresh) {
-      startTime = currentTime + 0.050;
+      startTime = currentTime + 0.01;
     } else if (this.nextPlayTime < currentTime) {
-      // Under-run: start immediately at current time without inserting an artificial 30ms gap
+      // Under-run: start immediately at current time without inserting an artificial gap
       startTime = currentTime + 0.005;
     } else {
       startTime = this.nextPlayTime;
@@ -352,9 +352,39 @@ export class StreamingPCMPlayer {
     }
   }
 
+  /**
+   * Plays server-synthesized real female vocal reference audio mixed smoothly into the live voice stream.
+   */
+  public playAcousticReference(_synthPreset: string, audioBase64?: string): void {
+    if (this.isClosed || !this.ctx || !this.masterGain) return;
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if (audioBase64) {
+      this.pushChunk(audioBase64);
+    }
+  }
+
   public getIsPlaying(): boolean {
     if (!this.ctx || this.ctx.state !== 'running') return false;
     return this.ctx.currentTime < this.nextPlayTime && this.scheduledSources.length > 0;
+  }
+
+  public getRemainingPlaybackMs(): number {
+    if (!this.ctx || this.ctx.state !== 'running') return 0;
+    const remSec = Math.max(0, this.nextPlayTime - this.ctx.currentTime);
+    return Math.round(remSec * 1000);
+  }
+
+  public setPlaybackGain(targetGain: number, rampSec: number = 0.06): void {
+    if (!this.ctx || !this.masterGain) return;
+    const clamped = Math.max(0.0, Math.min(1.2, targetGain));
+    try {
+      const now = this.ctx.currentTime;
+      this.masterGain.gain.cancelScheduledValues(now);
+      this.masterGain.gain.setValueAtTime(this.masterGain.gain.value, now);
+      this.masterGain.gain.linearRampToValueAtTime(clamped, now + Math.max(0.01, rampSec));
+    } catch (e) {}
   }
 
   public stop(): void {

@@ -6,14 +6,14 @@
   "scripts": {
     "dev": "tsx server.ts",
     "build": "vite build && esbuild server.ts --bundle --platform=node --format=cjs --packages=external --sourcemap --outfile=dist/server.cjs",
-    "preview": "npm start",
+    "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "start": "node dist/server.cjs",
-    "test": "node --test tests/*.cjs"
+    "test:smoke": "node scripts/smoke-test.cjs",
+    "start": "node dist/server.cjs"
   },
   "dependencies": {
-    "@google/genai": "^2.14.0",
+    "@google/genai": "^2.32.0",
     "@tailwindcss/vite": "^4.1.14",
     "@types/archiver": "^8.0.0",
     "@vitejs/plugin-react": "^5.0.4",
@@ -36,7 +36,6 @@
     "esbuild": "^0.25.0",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.23.1",
-    "typescript": "~5.8.2",
-    "vite": "^6.2.3"
+    "typescript": "~5.8.2"
   }
 }

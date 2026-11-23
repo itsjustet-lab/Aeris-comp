@@ -45,7 +45,7 @@ export const KindroidModal: React.FC<KindroidModalProps> = ({
   onSelectEngine,
   onUpdateCredentials,
 }) => {
-  const [apiKey, setApiKey] = useState(() => localStorage.getItem('kindroid_api_key') || '');
+  const [apiKey, setApiKey] = useState(() => localStorage.getItem('kindroid_api_key') || 'kn_b22cc528-dc8a-4f1b-b4f5-f50838a3afbf');
   const [aiId, setAiId] = useState(() => localStorage.getItem('kindroid_ai_id') || 'ExUUKAJnD1WyWgKirOS2');
   
   const [status, setStatus] = useState<{ connected: boolean; companionName?: string; messageCount?: number; latestMessage?: string } | null>(null);

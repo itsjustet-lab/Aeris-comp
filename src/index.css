@@ -10,4 +10,47 @@
     -ms-overflow-style: none;
     scrollbar-width: none;
   }
+
+  .animate-companion-teasing {
+    animation: companionTeasing 1.4s cubic-bezier(0.22, 1, 0.36, 1) infinite alternate;
+  }
+  .animate-companion-laughter {
+    animation: companionLaughter 0.55s cubic-bezier(0.34, 1.56, 0.64, 1) infinite alternate;
+  }
+  .animate-companion-gasp {
+    animation: companionGasp 0.9s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  }
+  .animate-companion-sigh {
+    animation: companionSigh 2.2s ease-in-out infinite alternate;
+  }
+  .animate-companion-hum {
+    animation: companionHum 1.8s ease-in-out infinite alternate;
+  }
+}
+
+@keyframes companionTeasing {
+  0% { transform: scale(1) rotate(0deg) translateY(0px); }
+  45% { transform: scale(1.032) rotate(-1.2deg) translateY(-3px); }
+  100% { transform: scale(1.024) rotate(1.1deg) translateY(-1px); }
+}
+
+@keyframes companionLaughter {
+  0% { transform: scale(1) translateY(0px); }
+  100% { transform: scale(1.035) translateY(-5px); }
+}
+
+@keyframes companionGasp {
+  0% { transform: scale(1) translateY(0px); }
+  35% { transform: scale(1.045) translateY(-6px); }
+  100% { transform: scale(1.015) translateY(-2px); }
+}
+
+@keyframes companionSigh {
+  0% { transform: scale(1.018) translateY(-2px); }
+  100% { transform: scale(0.996) translateY(2px); }
+}
+
+@keyframes companionHum {
+  0% { transform: scale(1.01) rotate(-0.5deg); }
+  100% { transform: scale(1.02) rotate(0.5deg); }
 }
