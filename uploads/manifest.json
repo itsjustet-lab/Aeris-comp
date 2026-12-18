@@ -1,6 +1,7 @@
 {
-  "idleMedia": "/uploads/idleMedia.mp4",
-  "talkingMedia": "/uploads/talkingMedia.mp4",
-  "trigger_video_1794400531269": "/uploads/trigger_video_1794400531269.mp4",
-  "trigger_video_1794865780091": "/uploads/trigger_video_1794865780091.mp4"
+  "idleMedia": "/uploads/idleMedia.mp4?t=1796835516079",
+  "talkingMedia": "/uploads/talkingMedia.mp4?t=1797117645505",
+  "trigger_video_1797013792501": "/uploads/trigger_video_1797013792501.mp4",
+  "trigger_video_1797013911566": "/uploads/trigger_video_1797013911566.mp4?t=1797117552014",
+  "trigger_video_1797117564378": "/uploads/trigger_video_1797117564378.mp4?t=1797117566440"
 }

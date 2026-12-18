@@ -102,10 +102,10 @@ function enforceFemaleVoice(input?: string): string {
   return input.trim();
 }
 
-// Buffer window constants (in milliseconds) for music-resistant, snappy turn handoff
-const USER_SILENCE_BUFFER_WINDOW_MS = 420;      // Clean end-of-speech pause even with background music
-const MIN_USER_SPEECH_DURATION_MS = 110;        // Ignore brief background clicks/beats while catching short words ("Hey", "Yeah")
-const POST_SENTENCE_SILENCE_BUFFER_MS = 280;    // Clean echo guard window after AI finishes speaking
+// Buffer window constants (in milliseconds) for music-resistant, ultra-snappy turn handoff
+const USER_SILENCE_BUFFER_WINDOW_MS = 290;      // Crisp end-of-speech pause even with background music
+const MIN_USER_SPEECH_DURATION_MS = 85;         // Ignore brief background clicks/beats while catching short words ("Hey", "Yeah")
+const POST_SENTENCE_SILENCE_BUFFER_MS = 220;    // Clean echo guard window after AI finishes speaking
 
 // Non-verbal vocalizations & text cue tokens subject to filtering & CSS reaction mapping
 const NON_VERBAL_FILLER_REGEX = /\b(?:heavy\s+breath(?:ing|s)?|deep\s+breath(?:ing|s)?|ragged\s+breath(?:ing|s)?|glug+|mmm+n*h*|mm+h*|sigh(?:s|ing)?|gasp(?:s|ing)?|groan(?:s|ing)?|moan(?:s|ing)?|pant(?:s|ing)?|giggle(?:s|ing)?|chuckle(?:s|ing)?|laugh(?:s|ing)?|slurp(?:s|ing)?|gulp(?:s|ing)?|purr(?:s|ing)?|yawn(?:s|ing)?|cough(?:s|ing)?|sniff(?:s|ing)?|whimper(?:s|ing)?|hum(?:s|ming)?|gh+k+|uh+h*|um+m*|hm+m*|hah+h*|ah+h*|oh+h*|shh+)\b/gi;
@@ -498,12 +498,13 @@ export function useLiveVoice(
 
           const sampleRate = audioCtx.sampleRate || 48000;
           const binHz = sampleRate / micAnalyser.fftSize;
-          // Human speech formant band: 300 Hz - 3400 Hz (separates spoken voice from music sub-bass, kick drums, and hi-hats)
-          const vocalBinStart = Math.max(1, Math.floor(300 / binHz));
+          // Human speech band: 150 Hz - 3400 Hz (captures both male & female voice fundamentals/formants while rejecting sub-bass/kick & cymbals)
+          const vocalBinStart = Math.max(1, Math.floor(150 / binHz));
           const vocalBinEnd = Math.min(micAnalyser.frequencyBinCount - 1, Math.ceil(3400 / binHz));
-          const bassBinEnd = Math.max(1, Math.floor(250 / binHz));
-          const trebleBinStart = Math.min(micAnalyser.frequencyBinCount - 1, Math.floor(3800 / binHz));
+          const bassBinEnd = Math.max(1, Math.floor(140 / binHz));
+          const trebleBinStart = Math.min(micAnalyser.frequencyBinCount - 1, Math.floor(4000 / binHz));
           const vadFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
+          const vocalPeakScratch: number[] = [];
 
           const meterFreqData = new Uint8Array(micAnalyser.frequencyBinCount);
 
@@ -600,27 +601,31 @@ export function useLiveVoice(
             }
             const rms = Math.sqrt(sumSq / rawPcm.length);
 
-            // Frame-synchronous spectral band analysis (separates human speech 300-3400Hz from instrumental music bass/treble)
+            // Frame-synchronous formant-peak spectral analysis (150-3400Hz top-8 peaks stay strong on relaxed male/female speech while rejecting music bass/cymbals)
             micAnalyser.getByteFrequencyData(vadFreqData);
-            let vocalSum = 0;
-            let vocalBins = 0;
+            vocalPeakScratch.length = 0;
             for (let i = vocalBinStart; i <= vocalBinEnd; i++) {
-              vocalSum += vadFreqData[i];
-              vocalBins++;
+              vocalPeakScratch.push(vadFreqData[i]);
             }
-            const vocalEnergy = vocalBins > 0 ? Math.min((vocalSum / (vocalBins * 255)) * 2.2, 1.0) : 0;
+            vocalPeakScratch.sort((a, b) => b - a);
+            const topK = Math.min(8, vocalPeakScratch.length);
+            let vocalTopSum = 0;
+            for (let i = 0; i < topK; i++) {
+              vocalTopSum += vocalPeakScratch[i];
+            }
+            const vocalEnergy = topK > 0 ? Math.min(vocalTopSum / (topK * 255), 1.0) : 0;
 
-            let nonVocalSum = 0;
+            let nonVocalPeakSum = 0;
             let nonVocalBins = 0;
             for (let i = 0; i <= bassBinEnd; i++) {
-              nonVocalSum += vadFreqData[i];
+              nonVocalPeakSum += vadFreqData[i];
               nonVocalBins++;
             }
-            for (let i = trebleBinStart; i < vadFreqData.length; i++) {
-              nonVocalSum += vadFreqData[i];
+            for (let i = trebleBinStart; i < Math.min(vadFreqData.length, trebleBinStart + 16); i++) {
+              nonVocalPeakSum += vadFreqData[i];
               nonVocalBins++;
             }
-            const nonVocalEnergy = nonVocalBins > 0 ? Math.min((nonVocalSum / (nonVocalBins * 255)) * 2.2, 1.0) : 0;
+            const nonVocalEnergy = nonVocalBins > 0 ? Math.min(nonVocalPeakSum / (nonVocalBins * 255), 1.0) : 0;
             const vocalRatio = vocalEnergy / (vocalEnergy + nonVocalEnergy + 0.005);
 
             const now = Date.now();
@@ -632,16 +637,16 @@ export function useLiveVoice(
             // while rejecting both speaker echo and background instrumental music
             if (isAiSpeaking) {
               lastAiSpokeTime = now;
-              const bargeInRmsThreshold = Math.max(0.065, ambientFloor * 4.5 + ambientRmsDev * 3.0 + 0.02);
-              const bargeInVocalThreshold = Math.max(0.22, ambientVocalFloor * 2.5 + 0.08);
-              if (rms > bargeInRmsThreshold && vocalEnergy > bargeInVocalThreshold && vocalRatio >= 0.36) {
+              const bargeInRmsThreshold = Math.max(0.06, ambientFloor * 4.2 + ambientRmsDev * 2.8 + 0.02);
+              const bargeInVocalThreshold = Math.max(0.24, ambientVocalFloor * 2.0 + 0.08);
+              if (rms > bargeInRmsThreshold && vocalEnergy > bargeInVocalThreshold && vocalRatio >= 0.34) {
                 bargeInSustainMs += frameDurationMs;
               } else {
                 bargeInSustainMs = 0;
               }
               (processor as any).__bargeInSustainMs = bargeInSustainMs;
 
-              if (bargeInSustainMs >= 260) {
+              if (bargeInSustainMs >= 240) {
                 (processor as any).__bargeInSustainMs = 0;
                 stopPlayback();
                 try {
@@ -680,36 +685,37 @@ export function useLiveVoice(
             if (!hasSpokenInTurn) {
               const rmsDelta = Math.abs(rms - ambientFloor);
               const vocalDelta = Math.abs(vocalEnergy - ambientVocalFloor);
-              // Track ambient level quickly enough to follow music volume changes, while ignoring sudden loud speech onset
-              const rmsRate = rms < ambientFloor ? 0.12 : (rms < ambientFloor * 2.0 + 0.012 ? 0.06 : 0.015);
-              const vocalRate = vocalEnergy < ambientVocalFloor ? 0.12 : (vocalEnergy < ambientVocalFloor * 2.0 + 0.05 ? 0.06 : 0.015);
-              ambientFloor = Math.max(0.0025, Math.min(0.12, ambientFloor * (1 - rmsRate) + rms * rmsRate));
-              ambientVocalFloor = Math.max(0.015, Math.min(0.55, ambientVocalFloor * (1 - vocalRate) + vocalEnergy * vocalRate));
-              ambientRmsDev = Math.max(0.001, Math.min(0.05, ambientRmsDev * 0.94 + Math.min(rmsDelta, 0.06) * 0.06));
-              ambientVocalDev = Math.max(0.008, Math.min(0.20, ambientVocalDev * 0.94 + Math.min(vocalDelta, 0.25) * 0.06));
+              const rmsRate = rms < ambientFloor ? 0.14 : (rms < ambientFloor * 1.9 + 0.010 ? 0.06 : 0.015);
+              const vocalRate = vocalEnergy < ambientVocalFloor ? 0.14 : (vocalEnergy < ambientVocalFloor * 1.8 + 0.05 ? 0.06 : 0.015);
+              ambientFloor = Math.max(0.0020, Math.min(0.12, ambientFloor * (1 - rmsRate) + rms * rmsRate));
+              ambientVocalFloor = Math.max(0.015, Math.min(0.65, ambientVocalFloor * (1 - vocalRate) + vocalEnergy * vocalRate));
+              ambientRmsDev = Math.max(0.0008, Math.min(0.05, ambientRmsDev * 0.94 + Math.min(rmsDelta, 0.06) * 0.06));
+              ambientVocalDev = Math.max(0.008, Math.min(0.22, ambientVocalDev * 0.94 + Math.min(vocalDelta, 0.25) * 0.06));
             }
 
-            // Speech onset thresholds: must clearly rise above BOTH ambient music level AND beat variance in the vocal band
+            // Speech onset thresholds: responsive on relaxed conversational speech in quiet rooms,
+            // while automatically rising above steady & rhythmic background music when music is playing!
+            const hasElevatedBackground = ambientFloor > 0.010;
             const startRmsThreshold = Math.max(
-              0.011,
-              ambientFloor + Math.max(ambientFloor * 1.15, ambientRmsDev * 3.0) + 0.005
+              0.0055,
+              ambientFloor + Math.max(ambientFloor * 0.90, ambientRmsDev * 2.4) + 0.003
             );
             const startVocalThreshold = Math.max(
-              0.075,
-              ambientVocalFloor + Math.max(ambientVocalFloor * 0.95, ambientVocalDev * 2.6) + 0.025
+              0.055,
+              ambientVocalFloor + Math.max(ambientVocalFloor * 0.70, ambientVocalDev * 2.1) + 0.020
             );
 
-            // Speech continuation thresholds: combines ambient music floor + relative drop-off from the speaker's own voice level
-            const speakerRelRmsFloor = Math.min(speakingRmsEma, 0.12) * 0.34;
-            const speakerRelVocalFloor = Math.min(speakingVocalEma, 0.55) * 0.34;
+            // Speech continuation thresholds: combines ambient music floor + relative drop-off from speaker's own voice level
+            const speakerRelRmsFloor = Math.min(speakingRmsEma, 0.10) * 0.32;
+            const speakerRelVocalFloor = Math.min(speakingVocalEma, 0.65) * 0.30;
             const continueRmsThreshold = Math.max(
-              0.009,
-              ambientFloor + Math.max(ambientFloor * 0.75, ambientRmsDev * 2.1) + 0.0035,
+              0.0045,
+              ambientFloor + Math.max(ambientFloor * 0.65, ambientRmsDev * 1.8) + 0.002,
               speakerRelRmsFloor
             );
             const continueVocalThreshold = Math.max(
-              0.060,
-              ambientVocalFloor + Math.max(ambientVocalFloor * 0.65, ambientVocalDev * 1.8) + 0.018,
+              0.045,
+              ambientVocalFloor + Math.max(ambientVocalFloor * 0.50, ambientVocalDev * 1.6) + 0.015,
               speakerRelVocalFloor
             );
 
@@ -722,15 +728,15 @@ export function useLiveVoice(
               downsampled[i] = Math.max(-1, Math.min(1, downsampledRaw[i] * currentGain));
             }
 
-            // Require BOTH RMS energy AND vocal-band (300-3400Hz) speech focus so instrumental music beats/pads don't hold turns open
+            const passesMusicRatio = !hasElevatedBackground || vocalRatio >= 0.28;
             const isVoiceActive =
               rms > startRmsThreshold &&
               vocalEnergy > startVocalThreshold &&
-              vocalRatio >= 0.34;
+              passesMusicRatio;
             const isVoiceContinuing =
               rms > continueRmsThreshold &&
               vocalEnergy > continueVocalThreshold &&
-              vocalRatio >= 0.30;
+              (!hasElevatedBackground || vocalRatio >= 0.24);
 
             if (!hasSpokenInTurn) {
               if (isVoiceActive) {
@@ -739,15 +745,15 @@ export function useLiveVoice(
                 speechOnsetDurationMs = Math.max(0, speechOnsetDurationMs - frameDurationMs * 1.5);
               }
 
-              // Open speech turn after ~85ms (~4 frames) of sustained vocal-band activity
-              // (pre-roll restores the preceding ~250ms so initial consonants are never clipped)
-              if (speechOnsetDurationMs >= 85) {
+              // Open speech turn after ~55ms (~3 frames) of sustained vocal-band activity
+              // (pre-roll restores the preceding ~260ms so initial consonants are never clipped)
+              if (speechOnsetDurationMs >= 55) {
                 hasSpokenInTurn = true;
                 hasDispatchedTurnDuringSilence = false;
                 speechOnsetDurationMs = 0;
                 consecutiveTailFrames = 0;
                 silenceDurationMs = 0;
-                speechDurationMs = 85;
+                speechDurationMs = 55;
                 speakingRmsEma = rms;
                 speakingVocalEma = vocalEnergy;
                 setIsUserTalking(true);
@@ -775,8 +781,8 @@ export function useLiveVoice(
               if (isVoiceContinuing) {
                 consecutiveTailFrames++;
                 speechDurationMs += frameDurationMs;
-                // Require ~85ms (4 frames) of genuine vocal speech to reset silence countdown so drum hits/chords never reset it
-                if (consecutiveTailFrames >= 4) {
+                // Require ~64ms (3 frames) of genuine vocal speech to reset silence countdown so drum hits/chords never reset it
+                if (consecutiveTailFrames >= 3) {
                   silenceDurationMs = 0;
                   speakingRmsEma = speakingRmsEma * 0.88 + rms * 0.12;
                   speakingVocalEma = speakingVocalEma * 0.88 + vocalEnergy * 0.12;
@@ -785,9 +791,9 @@ export function useLiveVoice(
                 consecutiveTailFrames = 0;
                 silenceDurationMs += frameDurationMs;
                 // While paused below speech level, gently track background floor if music volume rose during the turn
-                if (silenceDurationMs >= 120 && rms < speakingRmsEma * 0.55) {
-                  ambientFloor = Math.max(0.0025, Math.min(0.12, ambientFloor * 0.96 + rms * 0.04));
-                  ambientVocalFloor = Math.max(0.015, Math.min(0.55, ambientVocalFloor * 0.96 + vocalEnergy * 0.04));
+                if (silenceDurationMs >= 110 && rms < speakingRmsEma * 0.55) {
+                  ambientFloor = Math.max(0.0020, Math.min(0.12, ambientFloor * 0.96 + rms * 0.04));
+                  ambientVocalFloor = Math.max(0.015, Math.min(0.65, ambientVocalFloor * 0.96 + vocalEnergy * 0.04));
                 }
               }
             }

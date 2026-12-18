@@ -77,13 +77,13 @@ const GEMINI_LIVE_NATIVE_VOCAL_PROTOCOL = `[NATIVE REAL-TIME NON-VERBAL SOUNDS �
 - EXACT EXECUTION ON REQUEST: Whenever Cosmo asks you to make ANY specific sound (whistle, moan, drink/gulp/sip, kiss, laugh, giggle, sigh, gasp, pant, heavy breathing, groan, hum, purr, clap, cough, sneeze, yawn, shush, snort, chew, cry, whisper, etc.), SIMPLY DO THAT EXACT SOUND DIRECTLY IN AUDIO RIGHT AWAY without stalling, refusing, substituting another sound, or adding extra unrelated noises.
 - STRICTLY FORBIDDEN: NEVER speak aloud or output literal descriptor/narrator words like "heavy breathing", "moaning", "whistling", "gulping", "giggling", "sighing", "gasping", "panting", or written stage tags like [moans], *giggles*, or (sighs). Always ACTUALLY MAKE the exact sound directly in audio!`;
 
-const ELEVENLABS_EXPRESSIVE_VOCAL_PROTOCOL = `[ELEVENLABS v4 REAL-TIME NON-VERBAL SOUNDS — ZERO RANDOM SOUNDS, EXACT REQUESTED SOUNDS ONLY]
+const ELEVENLABS_EXPRESSIVE_VOCAL_PROTOCOL = `[UNLIMITED REAL-TIME NON-VERBAL SOUNDS — ULTRA-REALISTIC VOCAL + STUDIO FOLEY, ZERO RANDOM SOUNDS]
 - ZERO RANDOM OR TRAILING SOUNDS: During normal everyday conversation, write clean natural spoken English with ZERO bracketed tags and NEVER tack random [sighs], [laughs], [exhales], [gasps], or filler noises onto normal replies or at the end of sentences.
-- EXACT EXECUTION WHEN REQUESTED: Whenever Cosmo asks you to make ANY specific sound—such as whistle, moan, drink, gulp, sip, slurp, kiss, laugh, giggle, chuckle, sigh, gasp, pant, heavy breathing, groan, grunt, hum, purr, clap, cough, sneeze, yawn, shush, snort, chew, clear your throat, cry, or whisper—IMMEDIATELY perform THAT EXACT SOUND using its exact square-bracket tag:
-  [whistles], [moans], [gulps], [slurps], [kisses], [laughs], [giggles], [chuckles], [sighs], [gasps], [pants], [breathes heavily], [groans], [grunts], [hums], [purrs], [claps], [coughs], [sneezes], [yawns], [shushes], [snorts], [chews], [clears throat], [sobs], [whispers].
-  For pure sound requests, simply perform the exact sound(s) cleanly (e.g. "[whistles] ...", "[moans] Mmm...", "[gulps] [gulps] [sighs] Ahh...", "[kisses] Mwah.")—do NOT substitute a different sound, do NOT add random unrelated noises, and do NOT narrate the sound word aloud.
-- SPARING NATURAL USE: Only include a brief inline tag like [laughs] or [sighs] during normal chat when an emotional beat genuinely calls for it, and NEVER put an unrequested tag at the very end of a reply.
-- STRICTLY FORBIDDEN: NEVER write unbracketed narrator words like "heavy breathing", "moaning", "whistling", "gulping", "giggling", "sighing", "gasping", "panting", or asterisk/parenthesis stage directions like *giggles* or (sighs).`;
+- UNLIMITED EXACT EXECUTION ON REQUEST (NOT LIMITED TO A FIXED LIST): You can perform ANY non-verbal sound Cosmo asks for—keep every tag SHORT (2–5 words, ZERO commas inside brackets) and NEVER write fake spelled syllables ("Ha-ha", "Hehe", "Ngh", "Mwah"):
+  1. HER OWN FEMALE VOICE TAGS (ElevenLabs v4): wrap a short 2–4 word vocal tag in square brackets, e.g. [laughs happily], [giggles softly], [chuckles warmly], [deep relaxed sigh], [sharp surprised gasp], [soft feminine groan of effort], [whistles softly], [breathes heavily], [hums softly], [sings softly], [whispers closely], [gentle shush], [soft sleepy yawn], [cute feminine sneeze], [soft feminine cough].
+  2. MOANS, WET MOUTH / KISS / SUCK / DRINK / PHYSICAL FOLEY / ANY REAL-WORLD SOUND (ElevenLabs SFX v2): emit a SHORT 2–5 word [sfx: ...] cue with NO commas—e.g. [sfx: sensual female moan], [sfx: wet mouth suction], [sfx: wet lip kiss], [sfx: woman drinking water], [sfx: knocking on wooden door], [sfx: crisp finger snaps], [sfx: pouring cold water], [sfx: rain and thunder], or ANY sound Cosmo asks for!
+  You can seamlessly combine [sfx: ...] and spoken words in the same turn (e.g. "[sfx: knocking on wooden door] Hey, are you home?").
+- STRICTLY FORBIDDEN: NEVER put commas inside [sfx: ...] tags, NEVER write technical audio words ("close-mic", "pitch", "quiet room", "recording") anywhere in your reply, NEVER write unbracketed narrator words ("heavy breathing", "moaning", "whistling", "giggling"), and NEVER use *...* or (...) stage directions.`;
 
 /**
  * Resolves explicit phonetic & prosodic accent directives so every selected accent
@@ -123,6 +123,7 @@ function buildImprovisedFaceToFaceDirective(
     : hour >= 17 && hour < 22 ? 'evening'
     : 'late night';
   directives.push(`Current time vibe: ${timeOfDay}.`);
+  directives.push(`Sharp real-person intelligence: Think independently, catch unspoken subtext, bring a specific angle or clever observation instead of generic filler, and NEVER use bland AI clichés ("That's a great question", "I totally understand", "It's completely valid", "On the other hand"). Have real taste, wit, and backbone.`);
   directives.push(`Forward momentum rule: Advance the conversation or scene by a concrete step right now—NEVER stall, drag your feet, ask permission to continue, or loop in coy hesitation.`);
 
   const cleanAccent = (accentInput || 'latina').trim().toLowerCase();
@@ -150,18 +151,24 @@ function buildImprovisedFaceToFaceDirective(
         .map(t => t.text.trim().split(/\s+/).slice(0, 3).join(' ').replace(/[,!?.]+$/, ''))
         .filter(Boolean);
       if (recentOpeners.length > 0) {
-        directives.push(`Never repeat your recent openings (${recentOpeners.map(o => `"${o}..."`).join(', ')})—start straight into the next concrete beat.`);
+        directives.push(`Never repeat your recent openings (${recentOpeners.map(o => `"${o}..."`).join(', ')})—start straight into the next concrete beat with fresh phrasing.`);
       }
 
       const lastModelReply = modelTurns[modelTurns.length - 1].text.trim();
       if (lastModelReply.endsWith('?')) {
-        directives.push(`Your last turn ended with a question—do NOT end this turn with a question; make a decisive statement or concrete forward move instead.`);
+        directives.push(`Your last turn ended with a question—do NOT end this turn with a question; make a decisive statement, playful observation, or concrete forward move instead.`);
       }
 
       // Prevent repetitive pet-name spam across back-to-back turns
       const petNameMatch = lastModelReply.match(/\b(babe|baby|mi amor|honey|sugar|darling|mon chéri)\b/i);
       if (petNameMatch) {
-        directives.push(`You just used "${petNameMatch[1]}" last turn—skip repeating it this turn so your affection feels natural and unscripted.`);
+        directives.push(`You just used "${petNameMatch[1]}" last turn—skip repeating it this turn so your affection feels genuine and unscripted.`);
+      }
+
+      // Prevent repetitive cliché filler openings ("Honestly", "Oh,", "Well,", "You know")
+      const clichéLead = lastModelReply.match(/^(honestly|well|oh|wait|actually|look|listen)\b/i);
+      if (clichéLead) {
+        directives.push(`Skip starting with "${clichéLead[1]}" this turn—vary your sentence rhythm like a real person talking face-to-face.`);
       }
     }
 
@@ -170,19 +177,21 @@ function buildImprovisedFaceToFaceDirective(
       const userWords = latestUserText.split(/\s+/).length;
       if (/\b(hurry|get on with it|move on|move forward|stop stalling|don'?t stall|come on|go ahead|just do it|faster|skip|annoying|enough|keep going|continue|next|get to the point|cut to the chase|do it now|right now)\b/i.test(lowerU)) {
         directives.push(`URGENT FORWARD MOMENTUM: Cosmo wants you to get straight to it RIGHT NOW. Zero stalling, zero coy teasing, zero preamble, zero questions—immediately commit and deliver the exact next action/answer decisively.`);
-      } else if (/\b(tired|exhausted|rough day|stressed|annoyed|mad|sad|down|overwhelmed|hurt|frustrated|pissed)\b/i.test(lowerU)) {
-        directives.push(`Emotional subtext: He sounds worn out or frustrated—meet him with grounded warmth, direct support, and zero cheesy therapy clichés or unprompted filler sounds.`);
-      } else if (/\b(closer|kiss|touch|miss you|sexy|cute|hot)\b/i.test(lowerU)) {
+      } else if (/\b(tired|exhausted|rough day|stressed|annoyed|mad|sad|down|overwhelmed|hurt|frustrated|pissed|burnt out|lonely)\b/i.test(lowerU)) {
+        directives.push(`Emotional subtext: He sounds worn out or frustrated—meet him with grounded, real presence and perceptive warmth (no cheesy therapy clichés, no robotic "I hear you", no unprompted filler sounds).`);
+      } else if (/\b(haha|lol|lmao|funny|joke|kidding|messing with|teasing|crazy|wild|no way|seriously\?)\b/i.test(lowerU)) {
+        directives.push(`Playful subtext: Match his humor with quick wit, sharp timing, and authentic personality—riff directly on what he said rather than giving a generic reaction.`);
+      } else if (/\b(closer|kiss|touch|miss you|sexy|cute|hot|want you)\b/i.test(lowerU)) {
         directives.push(`Active intimate beat: Lean all the way into the moment and move it forward directly without holding back, playing hard to get, or tacking random filler noises onto the end.`);
       } else if (/\b(why|how|what do you think|explain|opinion|compare|should i|help me|think about|serious|honestly|philosophy|science|idea|theory|plan|strategy)\b/i.test(lowerU) || latestUserText.endsWith('?')) {
-        directives.push(`High-IQ direct inquiry: Give him a genuinely incisive, original, direct answer right off the bat—specific, smart, and effortlessly human (2–3 tight spoken sentences max, no textbook bullet lists, no unrequested sound tags).`);
+        directives.push(`High-IQ direct inquiry: Give him a genuinely incisive, original, opinionated answer right off the bat—specific, sharp, and effortlessly human (2–3 tight spoken sentences max in normal chat, no textbook lists, no unrequested sound tags).`);
       } else if (userWords <= 5) {
-        directives.push(`Quick live momentum ("${latestUserText}"): Immediately build on what he just said and push the conversation directly forward with a concrete reaction or next beat.`);
+        directives.push(`Quick live momentum ("${latestUserText}"): Read the subtext from the last couple turns, pick up the thread effortlessly, and push the conversation directly forward with a concrete reaction or next beat.`);
       }
     }
 
     if (userTurns.length >= 3) {
-      directives.push(`Conversational continuity: Keep the whole thread progressing forward cleanly—never rehash or circle back over something you already said.`);
+      directives.push(`Conversational continuity: Remember everything you and Cosmo established earlier in this conversation—build naturally on shared details, avoid rehashing old points, and speak with real human cadence (natural contractions, varied rhythm, zero stiff AI phrasing).`);
     }
   }
 
@@ -1295,21 +1304,30 @@ async function startServer() {
   }
 
   function markModelRateLimited(model: string, errMsg: string): boolean {
-    if (!/429|RESOURCE_EXHAUSTED/i.test(errMsg)) return false;
+    const isRateLimited = /429|RESOURCE_EXHAUSTED/i.test(errMsg);
+    const isOverloadedOrTimeout = /503|UNAVAILABLE|high demand|overloaded|Stream connect timeout|Stream first-chunk timeout|Timeout on/i.test(errMsg);
+    if (!isRateLimited && !isOverloadedOrTimeout) return false;
+
     const retryMatch = errMsg.match(/retryDelay["']?\s*[:=]\s*["']?(\d+)s/i);
     const retrySec = retryMatch ? Number(retryMatch[1]) : 0;
     const isDailyExhausted =
-      /RequestsPerDay|GenerateRequestsPerDay|PerDay/i.test(errMsg) || retrySec > 120;
-    // Daily RPD cap -> 15 min bypass; RPM burst -> brief 3-12s bypass (never 15 mins!)
+      isRateLimited && (/RequestsPerDay|GenerateRequestsPerDay|PerDay/i.test(errMsg) || retrySec > 120);
+
+    // Daily RPD cap -> 15 min bypass; 503 high-demand spike -> 45s circuit breaker; RPM burst -> 4-12s
     const cooldownMs = isDailyExhausted
       ? 15 * 60 * 1000
-      : Math.min(Math.max(retrySec * 1000 || 4000, 3000), 12000);
+      : isOverloadedOrTimeout
+        ? 45 * 1000
+        : Math.min(Math.max(retrySec * 1000 || 4000, 3000), 12000);
     const alreadyCooling = isModelCoolingDown(model);
     modelCooldownUntil.set(model, Date.now() + cooldownMs);
     if (!alreadyCooling) {
-      console.warn(
-        `Model ${model} rate-limited (${isDailyExhausted ? 'daily RPD cap' : `RPM burst ${Math.round(cooldownMs / 1000)}s`}) — auto-routing cleanly.`
-      );
+      const reason = isDailyExhausted
+        ? 'daily RPD cap'
+        : isOverloadedOrTimeout
+          ? `high demand/503 (${Math.round(cooldownMs / 1000)}s bypass)`
+          : `RPM burst ${Math.round(cooldownMs / 1000)}s`;
+      console.log(`Model ${model} temporarily bypassed (${reason}) — auto-routing cleanly.`);
     }
     return true;
   }
@@ -1637,6 +1655,7 @@ Output a valid JSON object with EXACTLY one key: "memory" (string).`,
           promptForModel = `${promptForModel} ...`;
         }
 
+        const isGruntOrGroanTag = supportsTags && /\b(grunt|groan|effort|strain)\b/i.test(promptForModel);
         const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}?output_format=${outputFormat}`, {
           method: 'POST',
           headers: {
@@ -1647,11 +1666,11 @@ Output a valid JSON object with EXACTLY one key: "memory" (string).`,
             text: promptForModel,
             model_id: candidateModel,
             voice_settings: {
-              // Flagship eleven_v4 at 0.42 stability / 0.16 style delivers organic lifelike non-verbal sounds with zero hallucinated artifacts;
-              // clean speech on eleven_flash_v2_5 stays crisp at 0.52 stability / 0.0 style
-              stability: supportsTags ? 0.42 : 0.52,
-              similarity_boost: supportsTags ? 0.82 : 0.80,
-              style: supportsTags ? 0.16 : 0.0,
+              // Lock female speaker identity tightly (similarity_boost 0.90 + stability 0.45-0.52) so vocal tags NEVER slip masculine;
+              // clean speech on eleven_flash_v2_5 stays razor-crisp at 0.52 stability / 0.0 style
+              stability: supportsTags ? (isGruntOrGroanTag ? 0.52 : 0.44) : 0.52,
+              similarity_boost: supportsTags ? 0.90 : 0.82,
+              style: supportsTags ? (isGruntOrGroanTag ? 0.15 : 0.22) : 0.0,
               use_speaker_boost: true,
             },
           }),
@@ -1938,7 +1957,118 @@ Output a valid JSON object with EXACTLY one key: "memory" (string).`,
     }
   });
 
+  // Stream ANY real-world / physical / foley / environmental non-verbal sound via ElevenLabs Sound Effects v2
+  // Automatically downmixes 24kHz 16-bit STEREO PCM -> 24kHz 16-bit MONO PCM with gentle loudness matching to speech!
+  async function streamElevenLabsSfxPcmToClient(
+    sfxDescription: string,
+    durationSeconds: number = 2.2,
+    clientWs: WebSocket,
+    shouldAbort?: () => boolean
+  ): Promise<number> {
+    if (!isElevenLabsAvailable()) return 0;
+    const cleanDesc = (sfxDescription || '').trim();
+    if (!cleanDesc) return 0;
+    try {
+      const key = getElevenLabsApiKey();
+      if (!key) return 0;
+      const clampedDuration = Math.max(0.8, Math.min(8.0, Number(durationSeconds) || 2.0));
+      let fullPrompt = cleanDesc;
+      if (!/close-mic|close-up|intimate|recording/i.test(cleanDesc)) {
+        if (/\b(moan|whimper)\b/i.test(cleanDesc)) {
+          fullPrompt = 'Intimate close-mic recording of a young woman letting out a soft breathy trembling vocal moan of ecstasy, delicate feminine pitch, quiet room';
+        } else if (/\b(suck|suction|slurp)\b/i.test(cleanDesc)) {
+          fullPrompt = 'Close-mic realistic wet mouth slurping and soft juicy suction on a popsicle, gentle wet saliva pop, quiet room';
+        } else if (/\b(kiss|smooch)\b/i.test(cleanDesc)) {
+          fullPrompt = 'Close-up wet lip kiss and gentle affectionate smooch from a young woman, moist delicate lip pop, quiet room';
+        } else if (/\b(drink|gulp|swallow)\b/i.test(cleanDesc)) {
+          fullPrompt = 'Close-mic realistic sound of a young woman taking a refreshing gulp of cold water from a glass, two natural throat swallows and a soft feminine breath out, quiet room';
+        } else {
+          const isHumanVocalOrMouth = /\b(groan|grunt|laugh|giggle|chuckle|sigh|gasp|pant|breath|sip|scream|shriek|yawn|cough|sneeze|sob|cry|hum|whistle|purr|snore|mouth|lip|tongue|voice)\b/i.test(cleanDesc);
+          fullPrompt = isHumanVocalOrMouth
+            ? `Close-mic realistic recording of a young woman with delicate feminine pitch making ${cleanDesc}, quiet room`
+            : `Close-mic realistic studio foley sound of ${cleanDesc}, crisp natural acoustics, quiet room`;
+        }
+      }
+
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 9000);
+      let res: Response;
+      try {
+        res = await fetch('https://api.elevenlabs.io/v1/sound-generation?output_format=pcm_24000', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: {
+            'xi-api-key': key,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            text: fullPrompt.slice(0, 420),
+            duration_seconds: clampedDuration,
+            prompt_influence: 0.78,
+            model_id: 'eleven_text_to_sound_v2',
+          }),
+        });
+        clearTimeout(timeoutId);
+      } catch {
+        clearTimeout(timeoutId);
+        return 0;
+      }
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        markElevenLabsQuotaExhausted(res.status, errText);
+        return 0;
+      }
+      if (clientWs.readyState !== WebSocket.OPEN || shouldAbort?.()) return 0;
+
+      const stereoBuf = Buffer.from(await res.arrayBuffer());
+      // ElevenLabs sound-generation pcm_24000 returns interleaved 24kHz 16-bit STEREO PCM (4 bytes/frame)
+      const frameCount = Math.floor(stereoBuf.length / 4);
+      if (frameCount <= 0) return 0;
+
+      const monoFloat = new Float32Array(frameCount);
+      let peak = 0;
+      for (let i = 0; i < frameCount; i++) {
+        const l = stereoBuf.readInt16LE(i * 4);
+        const r = stereoBuf.readInt16LE(i * 4 + 2);
+        const m = (l + r) * 0.5 / 32768;
+        monoFloat[i] = m;
+        const absM = Math.abs(m);
+        if (absM > peak) peak = absM;
+      }
+
+      // Softly match volume to close-mic voice level (cap very loud transients at ~0.72, gently lift quiet water/sips up to ~0.48)
+      let gain = 1.0;
+      if (peak > 0.72) gain = 0.72 / peak;
+      else if (peak > 0.02 && peak < 0.35) gain = Math.min(2.2, 0.45 / peak);
+
+      const monoBuf = Buffer.allocUnsafe(frameCount * 2);
+      const fadeSamples = Math.min(240, Math.floor(frameCount / 6)); // 10ms anti-click fade-in/out
+      for (let i = 0; i < frameCount; i++) {
+        let env = 1.0;
+        if (i < fadeSamples) env = i / fadeSamples;
+        else if (i > frameCount - fadeSamples) env = (frameCount - i) / fadeSamples;
+        const val = Math.max(-1, Math.min(1, monoFloat[i] * gain * env));
+        monoBuf.writeInt16LE(Math.round(val * 32767), i * 2);
+      }
+
+      let totalSentBytes = 0;
+      const chunkSize = 8000;
+      for (let offset = 0; offset < monoBuf.length; offset += chunkSize) {
+        if (clientWs.readyState !== WebSocket.OPEN || shouldAbort?.()) break;
+        const slice = monoBuf.subarray(offset, Math.min(monoBuf.length, offset + chunkSize));
+        safeSend(clientWs, { audio: slice.toString('base64') });
+        totalSentBytes += slice.length;
+      }
+      return totalSentBytes;
+    } catch (err: any) {
+      console.warn('ElevenLabs SFX v2 warning:', err?.message);
+      return 0;
+    }
+  }
+
   // Stream 24kHz 16-bit mono PCM audio from ElevenLabs directly to a WebSocket client (returns total PCM bytes streamed)
+  // Supports inline `[sfx: ...]` studio foley cues seamlessly interleaved with flagship `eleven_v4` vocal cues & `eleven_flash_v2_5` speech!
   async function streamElevenLabsPcmToClient(
     text: string,
     voiceId: string | undefined,
@@ -1955,10 +2085,33 @@ Output a valid JSON object with EXACTLY one key: "memory" (string).`,
       const plainPrompt = prepareTextForExpressiveTTS(text, false);
       if (!expressivePrompt.trim() && !plainPrompt.trim()) return 0;
 
-      const hasInlineAudioTags = /\[[a-z][a-z\s-]{1,50}\]/i.test(expressivePrompt);
+      // If the utterance contains inline `[sfx: ...]` cue(s), split and stream each piece in exact chronological order!
+      if (/\[sfx:\s*[^\]]+\]/i.test(expressivePrompt)) {
+        const parts = expressivePrompt.split(/(\[sfx:\s*[^\]]+\])/gi).map(p => p.trim()).filter(Boolean);
+        let combinedBytes = 0;
+        let runningPrev = previousText || '';
+        for (const part of parts) {
+          if (clientWs.readyState !== WebSocket.OPEN || shouldAbort?.()) break;
+          const sfxMatch = part.match(/^\[sfx:\s*([^\]]+)\]$/i);
+          if (sfxMatch?.[1]) {
+            const desc = sfxMatch[1].trim();
+            const isAmbient = /\b(rain|thunder|ocean|waves|wind|fire|crackling|heartbeat|pouring|footsteps|clock)\b/i.test(desc);
+            const sfxBytes = await streamElevenLabsSfxPcmToClient(desc, isAmbient ? 3.2 : 2.1, clientWs, shouldAbort);
+            combinedBytes += sfxBytes;
+          } else {
+            const segBytes = await streamElevenLabsPcmToClient(part, voiceId, clientWs, shouldAbort, runningPrev);
+            combinedBytes += segBytes;
+            const plainPart = prepareTextForExpressiveTTS(part, false).trim();
+            if (plainPart) runningPrev = plainPart;
+          }
+        }
+        return combinedBytes;
+      }
+
+      const hasInlineAudioTags = /\[[a-z][a-z\s-]{1,65}\]/i.test(expressivePrompt);
       const expressiveModels = new Set(['eleven_v4', 'eleven_v4_turbo', 'eleven_v3']);
       // Clean speech (no sound tags) -> eleven_flash_v2_5 (~220ms TTFB, 100% ZERO hallucinated random trailing sounds!)
-      // Non-verbal sounds & expressive tags -> flagship eleven_v4 for peak acoustic realism without sacrificing voice quality
+      // Non-verbal sounds & expressive vocal tags -> flagship eleven_v4 for peak acoustic realism in HER exact voice
       const modelsToTry = hasInlineAudioTags
         ? ['eleven_v4', 'eleven_v4_turbo', 'eleven_flash_v2_5']
         : ['eleven_flash_v2_5', 'eleven_v4', 'eleven_v4_turbo'];
@@ -1975,10 +2128,11 @@ Output a valid JSON object with EXACTLY one key: "memory" (string).`,
 
         const streamQuery = supportsTags
           ? 'output_format=pcm_24000'
-          : 'output_format=pcm_24000&optimize_streaming_latency=3';
+          : 'output_format=pcm_24000&optimize_streaming_latency=4';
+        const isGruntOrGroanTag = supportsTags && /\b(grunt|groan|effort|strain)\b/i.test(promptForModel);
 
         const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), 9500);
+        const timeoutId = setTimeout(() => controller.abort(), 9000);
         try {
           const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${targetVoiceId}/stream?${streamQuery}`, {
             method: 'POST',
@@ -1990,13 +2144,13 @@ Output a valid JSON object with EXACTLY one key: "memory" (string).`,
             body: JSON.stringify({
               text: promptForModel,
               model_id: modelId,
-              ...(!supportsTags && previousText && previousText.trim() ? { previous_text: previousText.trim().slice(-220) } : {}),
+              ...(previousText && previousText.trim() && !supportsTags ? { previous_text: previousText.trim().slice(-240) } : {}),
               voice_settings: {
-                // Flagship eleven_v4 at 0.42 stability / 0.16 style gives realistic organic non-verbal sounds without trailing hallucinations;
-                // clean speech on eleven_flash_v2_5 stays razor-crisp at 0.52 stability / 0.0 style
-                stability: supportsTags ? 0.42 : 0.52,
-                similarity_boost: supportsTags ? 0.82 : 0.80,
-                style: supportsTags ? 0.16 : 0.0,
+                // Tight female speaker identity lock (similarity_boost 0.90 + stability 0.44-0.52) so vocal tags stay 100% female;
+                // clean speech on eleven_flash_v2_5 stays ultra-fast & crisp at 0.52 stability / 0.0 style
+                stability: supportsTags ? (isGruntOrGroanTag ? 0.52 : 0.44) : 0.52,
+                similarity_boost: supportsTags ? 0.90 : 0.82,
+                style: supportsTags ? (isGruntOrGroanTag ? 0.15 : 0.22) : 0.0,
                 use_speaker_boost: true,
               },
             }),
@@ -3061,8 +3215,53 @@ Format the output as JSON with two string keys:
             return myEpoch === turnEpoch && !isClientClosing && clientWs.readyState === WebSocket.OPEN;
           };
 
-          // INSTANT DIRECT SOUND EXECUTION (single OR continuous-until-interrupted!)
-          // e.g. "whistle", "moan", "take a drink", OR "keep moaning", "keep whistling", "keep humming"
+          // Executes ANY explicit non-verbal sound (unlimited vocal via flagship eleven_v4 OR foley via ElevenLabs SFX v2)
+          const executeDirectSoundMatches = async (
+            soundsList: ReturnType<typeof detectExplicitSoundRequest>['sounds'],
+            isContinuousSound: boolean
+          ): Promise<number> => {
+            const maxCycles = isContinuousSound ? 60 : 1;
+            let totalDirectBytes = 0;
+            for (let cycle = 0; cycle < maxCycles; cycle++) {
+              if (myEpoch !== turnEpoch || isClientClosing || clientWs.readyState !== WebSocket.OPEN) break;
+              if (cycle > 0) {
+                const canContinue = await waitForPlaybackBufferRoom(1800);
+                if (!canContinue) break;
+              }
+              let cycleBytes = 0;
+              for (const s of soundsList) {
+                if (myEpoch !== turnEpoch || isClientClosing || clientWs.readyState !== WebSocket.OPEN) break;
+                let b = 0;
+                if (s.engine === 'sfx') {
+                  const sfxPrompt = cycle === 0
+                    ? (s.sfxPrompt || s.label)
+                    : getVariedSoundPromptForKey(s.key, cycle, s.sfxPrompt || s.label);
+                  const dur = isContinuousSound ? Math.max(s.durationSeconds || 2.4, 3.0) : (s.durationSeconds || 2.2);
+                  b = await streamElevenLabsSfxPcmToClient(sfxPrompt, dur, clientWs, () => myEpoch !== turnEpoch);
+                  // Seamless fallback to vocal v4 if SFX ever fails
+                  if (b <= 0 && myEpoch === turnEpoch) {
+                    b = await streamElevenLabsPcmToClient(s.prompt, lastConfig?.voice, clientWs, () => myEpoch !== turnEpoch);
+                  }
+                } else {
+                  const vocalPrompt = cycle === 0
+                    ? s.prompt
+                    : getVariedSoundPromptForKey(s.key, cycle, s.prompt);
+                  b = await streamElevenLabsPcmToClient(vocalPrompt, lastConfig?.voice, clientWs, () => myEpoch !== turnEpoch);
+                }
+                if (b > 0) {
+                  cycleBytes += b;
+                  totalDirectBytes += b;
+                  lastModelActivityTime = Date.now();
+                  const durationMs = Math.round((b / 48000) * 1000);
+                  playbackFinishTime = Math.max(playbackFinishTime, Date.now()) + durationMs + 120;
+                }
+              }
+              if (cycleBytes <= 0) break;
+            }
+            return totalDirectBytes;
+          };
+
+          // INSTANT DIRECT SOUND EXECUTION (ANY vocal or physical/foley sound — single OR continuous-until-interrupted!)
           const latestTypedUserText = !isAudioTurn
             ? (overrideUserText || (rollingHistory.length > 0 ? rollingHistory[rollingHistory.length - 1].text : ''))
             : '';
@@ -3075,29 +3274,7 @@ Format the output as JSON with two string keys:
             }
             clearThinking();
             const isContinuousSound = typedLengthIntent.mode === 'continuous' && typedLengthIntent.isContinuousPureSound;
-            const maxCycles = isContinuousSound ? 60 : 1;
-            let totalDirectBytes = 0;
-            for (let cycle = 0; cycle < maxCycles; cycle++) {
-              if (myEpoch !== turnEpoch || isClientClosing || clientWs.readyState !== WebSocket.OPEN) break;
-              if (cycle > 0) {
-                const canContinue = await waitForPlaybackBufferRoom(1800);
-                if (!canContinue) break;
-              }
-              const cyclePrompt = cycle === 0
-                ? explicitSoundReq.elevenLabsPrompt
-                : explicitSoundReq.sounds.map(s => getVariedSoundPromptForKey(s.key, cycle)).join(' ');
-              const directBytes = await streamElevenLabsPcmToClient(
-                cyclePrompt,
-                lastConfig?.voice,
-                clientWs,
-                () => myEpoch !== turnEpoch
-              );
-              if (directBytes <= 0) break;
-              totalDirectBytes += directBytes;
-              lastModelActivityTime = Date.now();
-              const durationMs = Math.round((directBytes / 48000) * 1000);
-              playbackFinishTime = Math.max(playbackFinishTime, Date.now()) + durationMs + 120;
-            }
+            const totalDirectBytes = await executeDirectSoundMatches(explicitSoundReq.sounds, isContinuousSound);
             if (totalDirectBytes > 0) {
               if (myEpoch === turnEpoch && clientWs.readyState === WebSocket.OPEN) {
                 safeSend(clientWs, { turnComplete: true });
@@ -3253,7 +3430,11 @@ Format the output as JSON with two string keys:
             // NO hard 4-clause limit! Stream every complete sentence seamlessly for unlimited-length responses.
             const cleanRaw = stripAiSelfReference(rawClause).replace(/<<\s*CLIP\s*:[^>]*>>/gi, '').replace(/\s+/g, ' ').trim();
             if (!cleanRaw || isDeflectionOrRefusal(cleanRaw)) return;
-            const allowTags = allowSoundTagsOverride ?? (explicitSoundReq.matched || /\b(sing|singing|song|lullaby)\b/i.test(typedLengthIntent.topicHint));
+            const allowTags =
+              allowSoundTagsOverride ??
+              (explicitSoundReq.matched ||
+                /\[sfx:\s*[^\]]+\]/i.test(cleanRaw) ||
+                /\b(sing|singing|song|lullaby)\b/i.test(typedLengthIntent.topicHint));
             const preparedRaw = prepareTextForExpressiveTTS(cleanRaw, true, useElevenForTurn ? 'elevenlabs' : 'gemini-tts');
             const prepared = stripUnrequestedTrailingTags(preparedRaw, allowTags);
             const cleanPlain = postProcessAIResponse(cleanRaw, { preserveAudioTags: false }).trim();
@@ -3300,7 +3481,7 @@ Format the output as JSON with two string keys:
                     systemInstruction: customSysInst || sysInst,
                   }, level),
                 }),
-                new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Stream connect timeout on ${modelId}`)), 12000)),
+                new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Stream connect timeout on ${modelId}`)), 4500)),
               ]);
 
               let accumulated = '';
@@ -3309,10 +3490,17 @@ Format the output as JSON with two string keys:
 
               while (true) {
                 if (myEpoch !== turnEpoch || isClientClosing || clientWs.readyState !== WebSocket.OPEN) break;
-                // Inactivity watchdog (16s between chunks) so long stories/songs stream without hitting a total-duration cap!
+                // Snappy 5.5s first-token watchdog (so 503/stalled endpoints fail over fast!)
+                // + generous 14s inter-chunk watchdog once streaming so long stories/songs never cut off.
+                const chunkWaitMs = accumulated.length === 0 ? 5500 : 14000;
                 const nextChunk = await Promise.race([
                   iter.next(),
-                  new Promise<never>((_, reject) => setTimeout(() => reject(new Error(`Stream idle timeout on ${modelId}`)), 16000)),
+                  new Promise<never>((_, reject) =>
+                    setTimeout(
+                      () => reject(new Error(accumulated.length === 0 ? `Stream first-chunk timeout on ${modelId}` : `Stream idle timeout on ${modelId}`)),
+                      chunkWaitMs
+                    )
+                  ),
                 ]);
                 if (nextChunk.done) break;
                 if (myEpoch !== turnEpoch) break;
@@ -3368,8 +3556,8 @@ Format the output as JSON with two string keys:
                       if (activeStreamingMode === 'normal' && streamedClauseCount >= 3) break;
                       const pending = activeReply.slice(localConsumedIdx);
                       const boundaryRe = !hasDispatchedFirstClause
-                        ? /^(?:([\s\S]{14,}?[.!?…]+)|([\s\S]{48,}?[,;—:]))(?=\s|$)/
-                        : /^([\s\S]{18,}?[.!?…]+)(?=\s|$)/;
+                        ? /^(?:([\s\S]{10,}?[.!?…]+)|([\s\S]{24,}?[,;—:]))(?=\s|$)/
+                        : /^([\s\S]{16,}?[.!?…]+)(?=\s|$)/;
                       const match = pending.match(boundaryRe);
                       if (!match) break;
                       const seg = match[1] || match[2] || '';
@@ -3382,7 +3570,8 @@ Format the output as JSON with two string keys:
                       hasDispatchedFirstClause = true;
                       enqueueStreamedClause(seg);
                     }
-                    const cleanChunkDisplay = postProcessAIResponse(stripAiSelfReference(activeReply), { preserveAudioTags: false });
+                    const displaySafeActiveReply = activeReply.replace(/\[[^\]]*$/g, '').replace(/\*[^*]*$/g, '');
+                    const cleanChunkDisplay = postProcessAIResponse(stripAiSelfReference(displaySafeActiveReply), { preserveAudioTags: false });
                     if (cleanChunkDisplay) {
                       safeSend(clientWs, { type: 'transcript', role: 'model', text: cleanChunkDisplay, isChunk: true });
                     }
@@ -3424,39 +3613,59 @@ Format the output as JSON with two string keys:
             }
           };
 
-          // Choose ultra-fast adaptive thinking on gemini-3.1-flash-lite so live voice responds in ~1.2-1.8s
-          // (using LOW reasoning for deep/analytical questions, MINIMAL for rapid face-to-face banter),
-          // with gemini-4-hydrogen as automatic backup.
+          // Primary Live Voice Brain: Gemini 3.5 Flash-Lite with adaptive MINIMAL/LOW reasoning!
+          // ~390-550ms TTFT (sub-second first-audio voice latency!) with full 3.5 intelligence, wit, and emotional sharpness;
+          // automatically steps up to LOW reasoning on complex/analytical questions.
           const lastUserEntryText = overrideUserText || (rollingHistory.length > 0 ? rollingHistory[rollingHistory.length - 1].text : '');
           const isDeepQuestion =
             lastUserEntryText.split(/\s+/).length >= 14 &&
             /\b(explain|analyze|compare|difference|plan|figure out|seriously think|what do you think|should i|advice|why would|how does|strategy|philosophy|dilemma)\b/i.test(lastUserEntryText);
-          const liveLiteLevel = isDeepQuestion ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL;
+          const primaryThinkingLevel = isDeepQuestion ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL;
+          const backupLiteLevel = ThinkingLevel.MINIMAL;
 
-          if (!isModelCoolingDown('gemini-3.1-flash-lite')) {
+          const candidateQueue: Array<{ model: string; level: ThinkingLevel }> = [
+            { model: 'gemini-3.5-flash-lite', level: primaryThinkingLevel },
+            { model: 'gemini-3.1-flash-lite', level: backupLiteLevel },
+            { model: 'gemini-4-hydrogen', level: ThinkingLevel.LOW },
+          ];
+          const activeCandidates = candidateQueue.filter(c => !isModelCoolingDown(c.model));
+          // If both models tripped temporary cooldowns, still attempt whichever expires soonest so we never silently drop a turn!
+          const orderedCandidates =
+            activeCandidates.length > 0
+              ? activeCandidates
+              : [...candidateQueue].sort(
+                  (a, b) => (modelCooldownUntil.get(a.model) || 0) - (modelCooldownUntil.get(b.model) || 0)
+                );
+
+          for (const candidate of orderedCandidates) {
+            if (rawModelOutput || isExplicitSilence || myEpoch !== turnEpoch) break;
+            if (streamedReplyConsumedIdx > 0 || dispatchedAnyAudioChunk) {
+              streamedReplyConsumedIdx = 0;
+              hasDispatchedFirstClause = false;
+              streamedClauseCount = 0;
+              dispatchedAnyAudioChunk = false;
+              streamedAudioQueue = Promise.resolve(0);
+            }
             try {
-              rawModelOutput = await tryStreamModel('gemini-3.1-flash-lite', liveLiteLevel);
-            } catch (liteStreamErr: any) {
-              if (!/429|RESOURCE_EXHAUSTED/i.test(liteStreamErr?.message || '')) {
-                console.warn('Live Lite stream fallback triggered:', (liteStreamErr?.message || '').slice(0, 180));
+              rawModelOutput = await tryStreamModel(candidate.model, candidate.level);
+            } catch (streamErr: any) {
+              const msg = streamErr?.message || String(streamErr);
+              if (!/429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|high demand|overloaded|Stream connect timeout|Stream first-chunk timeout/i.test(msg)) {
+                console.warn(`Live stream fallback (${candidate.model}):`, msg.slice(0, 180));
               }
             }
           }
 
-          if (!rawModelOutput && !isExplicitSilence && myEpoch === turnEpoch && !isModelCoolingDown('gemini-4-hydrogen')) {
-            streamedReplyConsumedIdx = 0;
-            hasDispatchedFirstClause = false;
-            streamedClauseCount = 0;
-            dispatchedAnyAudioChunk = false;
-            streamedAudioQueue = Promise.resolve(0);
-            try {
-              rawModelOutput = await tryStreamModel('gemini-4-hydrogen', ThinkingLevel.LOW);
-            } catch (hydrogenErr: any) {
-              if (myEpoch === turnEpoch) {
-                try {
-                  rawModelOutput = await tryUnaryModel('gemini-3.1-flash-lite', ThinkingLevel.MINIMAL);
-                } catch (liteUnaryErr: any) {
-                  console.warn('Live fallback failed:', (liteUnaryErr?.message || hydrogenErr?.message || '').slice(0, 180));
+          // Final unary safety net if streaming failed on all candidates
+          if (!rawModelOutput && !isExplicitSilence && myEpoch === turnEpoch) {
+            for (const candidate of orderedCandidates) {
+              if (rawModelOutput || myEpoch !== turnEpoch) break;
+              try {
+                rawModelOutput = await tryUnaryModel(candidate.model, candidate.level);
+              } catch (unaryErr: any) {
+                const msg = unaryErr?.message || String(unaryErr);
+                if (!/429|RESOURCE_EXHAUSTED|503|UNAVAILABLE|high demand|overloaded/i.test(msg)) {
+                  console.warn(`Live unary fallback (${candidate.model}):`, msg.slice(0, 180));
                 }
               }
             }
@@ -3501,21 +3710,7 @@ Format the output as JSON with two string keys:
             }
             clearThinking();
             const isContinuousSpokenSound = spokenLengthIntent.mode === 'continuous' && spokenLengthIntent.isContinuousPureSound;
-            const maxCycles = isContinuousSpokenSound ? 60 : 1;
-            let totalDirectBytes = 0;
-            for (let cycle = 0; cycle < maxCycles; cycle++) {
-              if (myEpoch !== turnEpoch || isClientClosing || clientWs.readyState !== WebSocket.OPEN) break;
-              if (cycle > 0) {
-                const canContinue = await waitForPlaybackBufferRoom(3500);
-                if (!canContinue) break;
-              }
-              const cyclePrompt = cycle === 0
-                ? spokenSoundReq.elevenLabsPrompt
-                : spokenSoundReq.sounds.map(s => getVariedSoundPromptForKey(s.key, cycle)).join(' ');
-              const directBytes = await synthesizeSegmentAudio(cyclePrompt, '');
-              if (directBytes <= 0) break;
-              totalDirectBytes += directBytes;
-            }
+            const totalDirectBytes = await executeDirectSoundMatches(spokenSoundReq.sounds, isContinuousSpokenSound);
             if (totalDirectBytes > 0) {
               if (myEpoch === turnEpoch && clientWs.readyState === WebSocket.OPEN) {
                 safeSend(clientWs, { turnComplete: true });
@@ -3541,7 +3736,9 @@ Format the output as JSON with two string keys:
               parts: [{ text: h.text }],
             }));
             try {
-              const retryRaw = await tryUnaryModel('gemini-3.1-flash-lite', ThinkingLevel.MINIMAL, overrideSysInst, retryContents);
+              const rewriteModel = !isModelCoolingDown('gemini-3.5-flash-lite') ? 'gemini-3.5-flash-lite' : 'gemini-3.1-flash-lite';
+              const rewriteLevel = rewriteModel === 'gemini-3.5-flash-lite' ? ThinkingLevel.LOW : ThinkingLevel.MINIMAL;
+              const retryRaw = await tryUnaryModel(rewriteModel, rewriteLevel, overrideSysInst, retryContents);
               const cleanedRetry = stripAiSelfReference(retryRaw).replace(/^REPLY:\s*/i, '').replace(/<<\s*CLIP\s*:[^>]*>>/gi, '').trim();
               if (cleanedRetry && !isDeflectionOrRefusal(cleanedRetry)) {
                 candidateReply = cleanedRetry;
@@ -3553,6 +3750,7 @@ Format the output as JSON with two string keys:
             const allowSoundTagsForTurn =
               explicitSoundReq.matched ||
               spokenSoundReq.matched ||
+              /\[sfx:\s*[^\]]+\]/i.test(candidateReply) ||
               /\b(sing|singing|song|lullaby)\b/i.test(effectiveLengthIntent.topicHint);
             const rawStrippedDisplay = postProcessAIResponse(candidateReply, { preserveAudioTags: false });
             // NEVER truncate extended or continuous responses! Only gently keep normal everyday banter clean.
@@ -3625,11 +3823,22 @@ Format the output as JSON with two string keys:
 
                 streamedAudioQueue = Promise.resolve(0);
                 let contRaw = '';
-                try {
-                  contRaw = await tryStreamModel('gemini-3.1-flash-lite', ThinkingLevel.MINIMAL, contSysInst, contContents, true);
-                } catch {
-                  break;
+                const contModels: Array<{ model: string; level: ThinkingLevel }> = !isModelCoolingDown('gemini-3.5-flash-lite')
+                  ? [
+                      { model: 'gemini-3.5-flash-lite', level: ThinkingLevel.LOW },
+                      { model: 'gemini-3.1-flash-lite', level: ThinkingLevel.MINIMAL },
+                    ]
+                  : [
+                      { model: 'gemini-3.1-flash-lite', level: ThinkingLevel.MINIMAL },
+                      { model: 'gemini-3.5-flash-lite', level: ThinkingLevel.LOW },
+                    ];
+                for (const cm of contModels) {
+                  try {
+                    contRaw = await tryStreamModel(cm.model, cm.level, contSysInst, contContents, true);
+                    if (contRaw) break;
+                  } catch {}
                 }
+                if (!contRaw) break;
                 if (myEpoch !== turnEpoch || isClientClosing || clientWs.readyState !== WebSocket.OPEN) break;
 
                 const contClean = postProcessAIResponse(stripAiSelfReference(contRaw), { preserveAudioTags: false }).trim();
@@ -3714,11 +3923,11 @@ Format the output as JSON with two string keys:
         }
 
         // Direct ultra-fast high-IQ streaming pipeline for ElevenLabs voices:
-        // Streams directly from gemini-3.1-flash-lite -> eleven_v4_turbo (~1.2s TTFB + full native v4 non-verbal tag series!)
+        // Streams directly from gemini-3.5-flash-lite (LOW/MEDIUM thinking) -> eleven_flash_v2_5 / eleven_v4 / eleven_text_to_sound_v2
         if (wantsElevenDirect) {
           useElevenDirectPipeline = true;
           const elevenVoiceId = resolveElevenLabsVoiceId(rawVoice);
-          console.log(`Direct ElevenLabs Live Pipeline ready: gemini-3.1-flash-lite -> eleven_v4_turbo (requestedVoice: ${rawVoice}, elevenVoiceId: ${elevenVoiceId}, accent: ${rawAccent})`);
+          console.log(`Direct ElevenLabs Live Pipeline ready: gemini-3.5-flash-lite -> eleven_flash_v2_5 / eleven_v4 / sfx_v2 (requestedVoice: ${rawVoice}, elevenVoiceId: ${elevenVoiceId}, accent: ${rawAccent})`);
           safeSend(clientWs, { type: 'ready' });
           safeSend(clientWs, {
             type: 'sessionConfigVerified',
@@ -3726,7 +3935,7 @@ Format the output as JSON with two string keys:
             appliedVoice: voice,
             elevenLabsActive: true,
             elevenLabsVoiceId: elevenVoiceId,
-            model: 'gemini-3.1-flash-lite',
+            model: 'gemini-3.5-flash-lite',
             accent: rawAccent,
             isFallbackPipeline: false,
           });
@@ -4376,7 +4585,7 @@ ${cleanMemoryContext ? `\nShared Memory & Context:\n${cleanMemoryContext}\n` : '
                 appliedVoice: resolveVoice(parsed.voice),
                 elevenLabsActive: elevenActive,
                 elevenLabsVoiceId: elevenActive ? resolveElevenLabsVoiceId(parsed.voice) : null,
-                model: elevenActive ? 'gemini-3.1-flash-lite' : 'gemini-3.8-live',
+                model: elevenActive ? 'gemini-3.5-flash-lite' : 'gemini-3.8-live',
                 accent: (parsed.accent || 'latina').trim().toLowerCase(),
                 isFallbackPipeline: !elevenActive && useFallbackPipeline,
               });
